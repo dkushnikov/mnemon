@@ -43,6 +43,7 @@ The frontmatter is written by the gateway before any model runs; the model never
 | `raw_store`, `raw_kind`, `raw_sha256`, `raw_bytes` | Where the original is kept (`archive`, `state`, `none`) and what it is (`response`, `rendered`, `composite`, `transcript`, `file`, `site`) |
 | `acquisition` | What the fetch got: `ok`, `thin`, `js-shell`, `bot-wall`, `forbidden`, `login`, `paywall`, … |
 | `completeness` | What the conversion kept, checked against the saved page: `complete`, `partial` (with `missing_lines`, `glued_lines`, `headings_missing`, `repairs`), `blocked` (a paywall teaser), `unknown` (nothing to check against: PDFs, media, plain text). A diagnostic, not a gate |
+| `repairs` | What the engine fixed on the way, as `key=n,…`, or `none`. `charset_assumed=1`: the page named no encoding and was not UTF-8, and the engine read it as windows-1252 (capture layer A23) |
 | `egress` | `external` when a vendor fetcher got the page (only with `external_fetch: auto`) |
 | `canonical_version` | `1` |
 | `text_sha256`, `text_bytes` | The body's hash and size — the integrity anchor |
