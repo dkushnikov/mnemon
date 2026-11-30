@@ -144,6 +144,13 @@ class Chain(FetchBase):
         self.assertEqual(rc, 0, se)
         self.assertEqual(self.stages(report), [("direct", "forbidden"), ("render", "ok")])
         self.assertEqual((report["method"], report["acquisition"]["outcome"]), ("render", "ok"))
+        # the same title, far fewer words: a long page of chrome was refused, a short article is served
+        self.server.add("/chrome", RICH, status=403)
+        short = write_stub(self.stubs, "render-short.sh", "#!/usr/bin/env bash\nprintf '%s'\n"
+                           % ("<html><head><title>Rich page</title></head><body><p>%s</p></body></html>" % " ".join("w%d" % i for i in range(100))))
+        rc, report, raw, se = self.fetch("/chrome", render=short)
+        self.assertEqual(rc, 0, se)
+        self.assertEqual((report["method"], report["acquisition"]["outcome"]), ("render", "ok"))
         # another title: another page, whatever its size
         self.server.add("/closed2", RICH.replace("Rich page", "This publication is closed"), status=403)
         rc, report, raw, se = self.fetch("/closed2", render=self.render_ok)
@@ -162,6 +169,9 @@ class Chain(FetchBase):
         self.assertTrue(F.repeats_refusal(refused, C.Acq("ok", None, None, 300, "closed draft")), "title compared without case or spacing")
         self.assertTrue(F.repeats_refusal(refused, C.Acq("ok", None, None, 360, "Closed Draft")), "up to 1.2 times the words is the same page")
         self.assertFalse(F.repeats_refusal(refused, C.Acq("ok", None, None, 361, "Closed Draft")), "more than 1.2 times is another page")
+        self.assertTrue(F.repeats_refusal(refused, C.Acq("ok", None, None, 250, "Closed Draft")), "down to 1/1.2 of the words is the same page")
+        self.assertFalse(F.repeats_refusal(refused, C.Acq("ok", None, None, 249, "Closed Draft")),
+                         "fewer than that is another page: a short article under a site-wide title")
         self.assertFalse(F.repeats_refusal(refused, C.Acq("ok", None, None, 300, "The article")))
         self.assertFalse(F.repeats_refusal(C.Acq("forbidden", "forbidden", "status 403", 300, None), C.Acq("ok", None, None, 300, None)))
         self.assertFalse(F.repeats_refusal(C.Acq("bot-wall", "bot-wall", "access denied", 300, "T"), C.Acq("ok", None, None, 300, "T")),

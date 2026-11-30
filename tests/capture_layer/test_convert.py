@@ -259,11 +259,59 @@ class FixtureOutcomes(unittest.TestCase):
                             "https://example.com/x", "rendered", "page", None)
         self.assertEqual(str(ctx.exception), "the raw does not decode as utf-8, windows-1252")
         self.assertTrue(convert.assumable_legacy(b"plain ascii"))
-        self.assertTrue(convert.assumable_legacy(b"a quote \x93\x85\x94 and a caf\xe9"), "a run of three stands")
+        self.assertTrue(convert.assumable_legacy(b"<p>a sentence of plain English words with a quote \x93\x85\x94 inside it and a caf\xe9</p>"),
+                        "a run of three stands, among ASCII letters")
         self.assertFalse(convert.assumable_legacy(b"a word \xef\xf0\xe8\xe2 in windows-1251"), "a run of four is a word of another script")
         self.assertFalse(convert.assumable_legacy("\u65e5\u672c\u8a9e".encode("euc-jp")))
-        self.assertEqual(convert.decode(b"caf\xe9", None), ("café", "windows-1252"), "the two-value form the page readers use")
+        # the second fact: the share of bytes above ASCII among the letters of the visible text. Words of at
+        # most three letters pass the run rule in any single-byte script; Shift-JIS trail bytes can be ASCII
+        short_words = "\u042d\u0442\u043e \u043c\u043e\u0439 \u0434\u043e\u043c. \u042d\u0442\u043e \u043d\u0430\u0448 \u043c\u0438\u0440."
+        self.assertFalse(convert.assumable_legacy(("<html><body><p>%s</p></body></html>" % short_words).encode("windows-1251")),
+                         "Cyrillic text of short words: no run of four, and no ASCII letters to speak of")
+        self.assertFalse(convert.assumable_legacy(b"<html><body><p>" + "\u65e5\u672c\u8a9e".encode("shift_jis") + b"</p></body></html>"),
+                         "Shift-JIS: a trail byte in the ASCII range breaks the runs")
+        self.assertFalse(convert.assumable_legacy(("<html><body><p>" + "\u039d\u03b1\u03b9 \u03ba\u03b1\u03b9 \u03bf\u03c7\u03b9" + "</p></body></html>").encode("iso-8859-7")))
+        # markup does not dilute the share: it is counted on the visible text
+        heavy = b"<html><head><script>" + b"var somethingLongAndAscii = 1;" * 200 + b"</script></head><body><p>" + short_words.encode("windows-1251") + b"</p></body></html>"
+        self.assertFalse(convert.assumable_legacy(heavy), "a script full of ASCII letters is not visible text")
+        # the first fact: a UTF-8 page with a stray byte, or cut inside a character, is not a single-byte text
+        broken = "<html><body><p>\u00c7a va tr\u00e8s bien, o\u00f9 \u00eates-vous ? Encore quelques mots pour le test.</p></body></html>".encode("utf-8")
+        for raw, why in ((broken.replace(b"? ", b"? \xff "), "one stray byte"), (broken[:broken.index("\u00e8".encode("utf-8")) + 1] + b" bien</p></body></html>", "cut inside a character")):
+            self.assertFalse(convert.assumable_legacy(raw), why)
+            with self.assertRaises(convert.ConvertError, msg=why) as ctx:
+                convert.convert(raw, "https://example.com/x", "response", "page", None)
+            self.assertEqual(ctx.exception.error_class, "invalid-utf8", why)
+        german = ("<p>Der Spa\u00df\u201c war gro\u00df, die M\u00e4dchen und die K\u00f6che h\u00f6rten \u00fcber die Stra\u00dfe hinweg zu, "
+                  "und alle anderen Leute in der Stadt gingen an diesem Abend ruhig nach Hause.</p>").encode("windows-1252")
+        self.assertIn(b"\xdf\x93", german, "a sharp s before a closing quote has the shape of a UTF-8 sequence")
+        self.assertTrue(convert.assumable_legacy(german), "...by accident: the other bytes above ASCII outnumber it")
+        # a run of no-break spaces (indentation in an old page) is not a word
+        self.assertTrue(convert.assumable_legacy(b"<p>plain English words of a sentence, indented\xa0\xa0\xa0\xa0\xa0\xa0 with no-break spaces and a caf\xe9</p>"))
+        self.assertTrue(convert.assumable_legacy(b"<p>abcdefghi\xe9</p>"), "one in ten is the boundary")
+        self.assertFalse(convert.assumable_legacy(b"<p>abcdefgh\xe9</p>"), "one in nine is over it")
+        for raw, name in ((short_words.encode("windows-1251"), "windows-1251"), ("\u65e5\u672c\u8a9e".encode("shift_jis"), "shift_jis")):
+            page = b"<html><body><p>" + raw + b"</p></body></html>"
+            with self.assertRaises(convert.ConvertError, msg=name) as ctx:
+                convert.convert(page, "https://example.com/x", "response", "page", None)
+            self.assertEqual((ctx.exception.error_class, str(ctx.exception)), ("invalid-utf8", "the raw does not decode as utf-8"), name)
+        # the strict form: the depth helpers read pages through decode(), which never assumes
+        with self.assertRaises(convert.ConvertError):
+            convert.decode(b"<p>a caf\xe9 among plain English words of a sentence</p>", None)
+        self.assertEqual(convert.decode_page(b"<p>a caf\xe9 among plain English words of a sentence</p>", None, assume=True)[1:], ("windows-1252", True))
+        with self.assertRaises(convert.ConvertError):
+            convert.decode_page(b"<p>a caf\xe9 among plain English words of a sentence</p>", None)
         self.assertEqual(convert.decode_page("café".encode("utf-8"), None), ("café", "utf-8", False))
+
+    def test_a_page_of_a_site_capture_is_never_assumed(self):
+        """A23: the composite source.md of a site capture has no line per page that could say an encoding was
+        assumed, so a page of raw kind `site` keeps the strict order and fails as `invalid-utf8`; the site
+        report names it `convert-failed`."""
+        raw = ("<html><head><title>Caf\xe9</title></head><body><p>Un caf\xe9 avec plus de six mots dedans "
+               "pour le test \u2013 Charles.</p></body></html>").encode("windows-1252")
+        with self.assertRaises(convert.ConvertError) as ctx:
+            convert.convert(raw, "https://example.com/x", "site", "page", None)
+        self.assertEqual(ctx.exception.error_class, "invalid-utf8")
+        self.assertEqual(convert.convert(raw, "https://example.com/x", "response", "page", None).report["charset_assumed"], "windows-1252")
 
     def test_fetch_report_facts_travel_into_the_report(self):
         raw = read_fixture("cookie.html", binary=True)

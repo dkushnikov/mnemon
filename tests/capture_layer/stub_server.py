@@ -18,8 +18,9 @@ import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# `.htm` is served as `text/html` with no charset: the server that names no encoding (capture layer A23)
 TYPES = {".html": "text/html; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".json": "application/json",
-         ".xml": "application/xml", ".md": "text/plain; charset=utf-8", ".pdf": "application/pdf"}
+         ".xml": "application/xml", ".md": "text/plain; charset=utf-8", ".pdf": "application/pdf", ".htm": "text/html"}
 
 
 def main() -> int:

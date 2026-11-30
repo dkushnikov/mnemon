@@ -742,4 +742,27 @@ assert_eq "$rc" "0" "mnemon status exits 0"
 assert_contains "$out" "Superseded: 2" "status: 2 superseded revisions ($R1 and $RG)"
 assert_contains "$out" "Chunked: 1" "status: 1 chunked extraction"
 
+# ==================================================================================================
+echo "--- (k) a page that names no encoding: windows-1252 is assumed, and source.md says so (A23) ---"
+# the server sends `text/html` with no charset, the page has no <meta charset>, and the text is ASCII with one
+# 0x96 dash and one 0xE9 letter: nothing names an encoding and the bytes are not UTF-8
+{ printf '<html><head><title>A maker\047s schedule</title></head><body><h1>A legacy page</h1><p>'
+  printf 'You cannot write or program well in units of an hour, because that is barely enough time to get started on anything. '
+  printf 'A single meeting in the afternoon can change the whole day, since it breaks the time into two pieces that are each '
+  printf 'too small to do anything hard in, and the knowledge of the meeting to come will sometimes worry a person for hours. '
+  printf '\226 Charles, who wrote this down at a caf\351 across the street from the office.</p></body></html>\n'
+} > "$SITE/legacy.htm"
+run "$MNEMON" --instance t add --url "$BASE/legacy.htm" --capture-id k1
+assert_eq "$rc $(result status)" "0 extracted" "an unlabelled windows-1252 page is captured"
+RK="$(result revision)"; SRCK="$VAULT/Sources/$RK/source.md"
+assert_eq "$(rget k1 '(.capture_report.fetch.charset|tostring) + " " + .capture_report.fetch.content_type + " " + .capture_report.text.charset_assumed')" "null text/html windows-1252" "the fetch saw no charset; the conversion report names the assumed one"
+assert_contains "$(capfm "$SRCK" repairs)" "charset_assumed=1" "source.md says so: capture.repairs carries charset_assumed=1"
+assert_contains "$(cat "$SRCK")" "– Charles, who wrote this down at a café across the street" "...and the dash and the accented letter are right"
+assert_eq "$(capfm "$SRCK" text_sha256)" "\"$(python3 - "$SRCK" <<'PY'
+import hashlib, sys
+d = open(sys.argv[1], "rb").read(); i = d.find(b"\n---\n", 3)
+print(hashlib.sha256(d[i + 5:]).hexdigest())
+PY
+)\"" "...the body is the UTF-8 capture-text the hash names"
+
 summary
