@@ -1,7 +1,9 @@
 """capture.convert — one projection pipeline: reference, candidates and inventory from the same sanitized
 subtree (spec §3.5, D7, D8).
 
-Order of work: decode (BOM → `<meta charset>` → the fetch report's charset → UTF-8; invalid → `invalid-utf8`)
+Order of work: decode (BOM → `<meta charset>` → the fetch report's charset → UTF-8 → for a page that names
+no encoding and has the shape of a Western single-byte text, windows-1252, recorded as assumed (A23); else
+invalid → `invalid-utf8`)
 → `sanitize.html` → the content subtree (`<article class="ltx_document">` for arXiv, else `<body>`, with
 `<head>`, scripts, styles, `<noscript>`, `<template>`, `<nav>`, `<footer>`, forms, cookie/consent containers
 and reader-comment sections removed, `<header>` kept) → the reference = `dom_text(subtree, reference=True)`
@@ -49,6 +51,15 @@ HEADINGS_PREFIXED = frozenset(("h1", "h2", "h3"))
 _CTRL = re.compile(r"[\x00-\x1f\x7f]")
 _CHARSET_VALUE = re.compile(rb"[\"']?\s*([A-Za-z0-9_\-:.]+)")
 _META_HEAD_BYTES = 65536
+# A23 — a page that names no encoding (no BOM, no <meta charset>, no Content-Type charset) and is
+# not UTF-8: the encoding standard's default for unlabelled content in most locales
+ASSUMED_CHARSET = "windows-1252"
+# a run of bytes above ASCII; 0xA0 is the no-break space in the single-byte encodings and never part of a word
+_HIGH_RUN = re.compile(rb"[\x80-\x9f\xa1-\xff]{4,}")
+ASSUME_MAX_HIGH_SHARE = 0.10    # of the visible text's letters: bytes above ASCII against ASCII letters plus them
+# a well-formed UTF-8 multi-byte sequence (the shape alone: overlong forms and surrogates are not told apart)
+_UTF8_SEQ = re.compile(rb"[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}")
+_HIGH_BYTES = bytes(range(0x80, 0x100))
 _DATE_SLASH = re.compile(r"^(\d{4})/(\d{1,2})/(\d{1,2})$")
 _DATE_ISO = re.compile(r"^(\d{4}-\d{2}-\d{2})")
 DATED_TYPES = ("Article", "BlogPosting", "NewsArticle", "ScholarlyArticle")
@@ -105,8 +116,38 @@ def meta_charset(raw: bytes) -> Optional[str]:
         pos = gt + 1
 
 
-def decode(raw: bytes, charset_hint: Optional[str] = None) -> Tuple[str, str]:
-    """BOM → <meta charset> → the hint → UTF-8; strict; (text, charset). Raises ConvertError(invalid-utf8)."""
+def assumable_legacy(raw: bytes) -> bool:
+    """True when bytes that no one labelled have the shape of a Western single-byte text (A23).
+    Three facts, all required.
+    (1) The bytes are not broken UTF-8: the bytes inside well-formed UTF-8 multi-byte sequences are
+    fewer than the other bytes above ASCII. A UTF-8 page with one stray byte, or one cut inside a
+    character, is mostly such sequences; read as windows-1252 it would turn every accented letter
+    into two wrong characters. A single-byte text holds such a sequence only by accident.
+    (2) No run of four or more bytes above ASCII anywhere (the no-break space apart): an accented
+    letter inside a word, a dash, a pair of typographic quotes stand alone or in a run of at most
+    three.
+    (3) In the page's visible text the bytes above ASCII are at most ASSUME_MAX_HIGH_SHARE of the
+    letters (they plus the ASCII letters): a Western text writes its words in ASCII letters. A
+    Cyrillic, Greek or East Asian legacy text writes them in bytes above ASCII, so it fails this
+    fact even when every word is short enough to pass the second."""
+    in_utf8 = sum(len(m.group()) for m in _UTF8_SEQ.finditer(raw))
+    stray = len(raw) - len(raw.translate(None, _HIGH_BYTES)) - in_utf8
+    if in_utf8 and in_utf8 >= stray:
+        return False
+    if _HIGH_RUN.search(raw) is not None:
+        return False
+    visible = check.visible_text(raw.decode("latin-1"))     # one character per byte
+    high = sum(1 for ch in visible if ord(ch) >= 0x80 and not ch.isspace())
+    letters = sum(1 for ch in visible if ch.isascii() and ch.isalpha())
+    return high <= ASSUME_MAX_HIGH_SHARE * (high + letters)
+
+
+def decode_page(raw: bytes, charset_hint: Optional[str] = None, assume: bool = False) -> Tuple[str, str, bool]:
+    """BOM → <meta charset> → the hint → UTF-8, strict; then, only with `assume`, only when nothing
+    named an encoding and only when the bytes have the shape of a Western single-byte text, the
+    web's default for an unlabelled page (A23). Returns (text, charset, assumed). Raises
+    ConvertError(invalid-utf8)."""
+    labelled = True
     if raw.startswith(codecs.BOM_UTF8):
         order = [("utf-8", raw[3:])]
     elif raw.startswith(codecs.BOM_UTF16_LE) or raw.startswith(codecs.BOM_UTF16_BE):
@@ -118,6 +159,7 @@ def decode(raw: bytes, charset_hint: Optional[str] = None) -> Tuple[str, str]:
             order.append((declared, raw))
         if charset_hint:
             order.append((charset_hint.lower(), raw))
+        labelled = bool(order)
         order.append(("utf-8", raw))
     tried = []
     for name, data in order:
@@ -127,10 +169,23 @@ def decode(raw: bytes, charset_hint: Optional[str] = None) -> Tuple[str, str]:
             tried.append(name)
             continue
         try:
-            return data.decode(name), name
+            return data.decode(name), name, False
         except (UnicodeDecodeError, ValueError):
             tried.append(name)
+    if assume and not labelled and assumable_legacy(raw):
+        try:
+            return raw.decode(ASSUMED_CHARSET), ASSUMED_CHARSET, True
+        except (UnicodeDecodeError, ValueError):
+            tried.append(ASSUMED_CHARSET)       # one of the five bytes windows-1252 leaves undefined
     raise ConvertError("invalid-utf8", "the raw does not decode as %s" % ", ".join(tried))
+
+
+def decode(raw: bytes, charset_hint: Optional[str] = None) -> Tuple[str, str]:
+    """(text, charset) under the strict order alone — BOM → <meta charset> → the hint → UTF-8, no
+    assumption. The depth helpers read pages through it and write no report that could say an
+    encoding was assumed."""
+    text, name, _assumed = decode_page(raw, charset_hint, assume=False)
+    return text, name
 
 
 # --- a small DOM -------------------------------------------------------------------------------------------
@@ -571,7 +626,9 @@ def convert(raw: bytes, url: str, raw_kind: str = "response", kind: str = "page"
     meta_in = fetch_report.get("metadata") or {}
     acq_in = fetch_report.get("acquisition") or {}
     charset = fetch_report.get("charset")
-    text, used_charset = decode(raw, charset)
+    # a page of a site capture is never assumed: the composite's source.md has no line per page that
+    # could say so, and a page that fails is named there as `convert-failed` (A23)
+    text, used_charset, charset_assumed = decode_page(raw, charset, assume=raw_kind != "site")
     kind = kind or fetch_report.get("kind") or "page"
     if kind not in ("page", "arxiv", "youtube", "github"):
         kind = "page"
@@ -654,6 +711,12 @@ def convert(raw: bytes, url: str, raw_kind: str = "response", kind: str = "page"
         # the reference is actually empty: no eligible line and no text at all (every candidate recorded)
         raise ConvertError("convert", "no candidate produced text (reference is empty)", candidates=candidates)
     name, body, md_repairs, conv = chosen
+    if charset_assumed:
+        # nobody named the page's encoding: the reader of source.md sees that the engine assumed one
+        # (`capture.repairs: "…,charset_assumed=1"`), and the report names it
+        html_repairs = dict(html_repairs)
+        html_repairs["charset_assumed"] = 1
+        report["charset_assumed"] = used_charset
     if not body.endswith("\n"):
         body += "\n"
     inventory = check.inventory(subtree_html, body)

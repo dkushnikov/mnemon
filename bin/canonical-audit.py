@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """canonical-audit.py — `mnemon audit --canonical` (spec §3.10, D5): existing folders that coincide under
-the current canonicalization version (v2; folders recorded under v1 are read under the current rules).
+the current canonicalization version (v3; folders recorded under v1 or v2 are read under the current rules).
 
     canonical-audit.py <vault path> [--json]
     canonical-audit.py --vault <vault path> [--json]     # the form `mnemon audit --canonical` dispatches
 
-Groups `Sources/*/source.md` by the v1 canonical form of `url:` (and of `canonical_url:` when present),
+Groups `Sources/*/source.md` by the current canonical form of `url:` (and of `canonical_url:` when present),
 prints the groups of two or more folders with their revisions, `supersedes:` links (a list when one
 revision supersedes several — the block-list form of `source.md`; `a,b` in the text output) and extract
 status, exits 0 and never writes anything — nothing is merged. Each header is read through its closing `---` or

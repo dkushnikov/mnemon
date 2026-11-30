@@ -208,14 +208,110 @@ class FixtureOutcomes(unittest.TestCase):
         self.assertLess(time.monotonic() - t0, 1.0)
 
     def test_fetch_report_charset_used_when_bytes_declare_none(self):
-        raw = ("<html><head><title>Caf\xe9</title></head><body><p>Un caf\xe9 avec plus de six mots dedans "
-               "pour le test.</p></body></html>").encode("windows-1252")
+        # a Cyrillic single-byte page: its words are runs of high bytes, so no encoding is assumed for it (A23)
+        raw = ("<html><head><title>\u041a\u0430\u0444\u0435</title></head><body><p>\u041e\u0434\u043d\u043e "
+               "\u043a\u0430\u0444\u0435 \u0438 \u0435\u0449\u0451 \u0448\u0435\u0441\u0442\u044c \u0441\u043b\u043e\u0432 "
+               "\u0434\u043b\u044f \u044d\u0442\u043e\u0433\u043e \u0442\u0435\u0441\u0442\u0430.</p></body></html>").encode("windows-1251")
         with self.assertRaises(convert.ConvertError) as ctx:
             convert.convert(raw, "https://example.com/x", "rendered", "page", None)
         self.assertEqual(ctx.exception.error_class, "invalid-utf8")
-        result = convert.convert(raw, "https://example.com/x", "rendered", "page", {"charset": "windows-1252"})
+        self.assertEqual(str(ctx.exception), "the raw does not decode as utf-8", "the default is not even tried on such bytes")
+        result = convert.convert(raw, "https://example.com/x", "rendered", "page", {"charset": "windows-1251"})
+        self.assertIn("\u043a\u0430\u0444\u0435", result.text)
+        self.assertEqual(result.report["title"], "\u041a\u0430\u0444\u0435")
+        self.assertNotIn("charset_assumed", result.report, "a charset the fetch saw is not an assumption")
+
+    def test_an_unlabelled_western_page_takes_the_default_and_says_so(self):
+        """A23: no BOM, no <meta charset>, no Content-Type charset, not UTF-8 — the shape of the page that failed
+        in the field (a lone 0x96 dash in ASCII text)."""
+        page = ("<html><head><title>Caf\xe9</title></head><body><p>Un caf\xe9 avec plus de six mots dedans "
+                "pour le test \u2013 Charles.</p></body></html>")
+        raw = page.encode("windows-1252")
+        self.assertIn(b"\x96", raw)
+        result = convert.convert(raw, "https://example.com/x", "rendered", "page", None)
         self.assertIn("café", result.text)
+        self.assertIn("\u2013 Charles", result.text, "0x96 is the en dash of windows-1252")
         self.assertEqual(result.report["title"], "Café")
+        self.assertEqual(result.report["charset_assumed"], "windows-1252", "the report names the assumed encoding")
+        self.assertEqual(result.report["repairs"]["html"]["charset_assumed"], 1, "...and source.md shows it through repairs")
+        # the fetch report without a charset is the same case (Content-Type: text/html)
+        result = convert.convert(raw, "https://example.com/x", "response", "page", {"charset": None, "method": "direct"})
+        self.assertEqual(result.report["charset_assumed"], "windows-1252")
+        # valid UTF-8 without a label is UTF-8: nothing assumed, nothing said
+        result = convert.convert(page.encode("utf-8"), "https://example.com/x", "rendered", "page", None)
+        self.assertNotIn("charset_assumed", result.report)
+        self.assertNotIn("charset_assumed", result.report["repairs"]["html"])
+
+    def test_the_default_is_never_a_guess_against_a_label_or_a_foreign_shape(self):
+        """A23 guards: a page that names an encoding and does not decode as it fails; bytes whose high bytes come
+        in runs (a text of another legacy encoding) fail; the five bytes windows-1252 leaves undefined fail."""
+        body = b"<p>Un caf\xe9 avec plus de six mots dedans pour le test.</p>"
+        for labelled in (b'<html><head><meta charset="utf-8"></head><body>' + body + b"</body></html>",
+                         b'<html><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"></head><body>' + body + b"</body></html>"):
+            with self.assertRaises(convert.ConvertError) as ctx:
+                convert.convert(labelled, "https://example.com/x", "rendered", "page", None)
+            self.assertEqual((ctx.exception.error_class, str(ctx.exception)), ("invalid-utf8", "the raw does not decode as utf-8, utf-8"))
+        with self.assertRaises(convert.ConvertError) as ctx:
+            convert.convert(b"<html><body>" + body + b"</body></html>", "https://example.com/x", "response", "page", {"charset": "utf-8"})
+        self.assertEqual(ctx.exception.error_class, "invalid-utf8", "the Content-Type named utf-8: no assumption")
+        with self.assertRaises(convert.ConvertError) as ctx:
+            convert.convert(b"<html><body><p>one \x81 byte that windows-1252 leaves undefined, six words.</p></body></html>",
+                            "https://example.com/x", "rendered", "page", None)
+        self.assertEqual(str(ctx.exception), "the raw does not decode as utf-8, windows-1252")
+        self.assertTrue(convert.assumable_legacy(b"plain ascii"))
+        self.assertTrue(convert.assumable_legacy(b"<p>a sentence of plain English words with a quote \x93\x85\x94 inside it and a caf\xe9</p>"),
+                        "a run of three stands, among ASCII letters")
+        self.assertFalse(convert.assumable_legacy(b"a word \xef\xf0\xe8\xe2 in windows-1251"), "a run of four is a word of another script")
+        self.assertFalse(convert.assumable_legacy("\u65e5\u672c\u8a9e".encode("euc-jp")))
+        # the second fact: the share of bytes above ASCII among the letters of the visible text. Words of at
+        # most three letters pass the run rule in any single-byte script; Shift-JIS trail bytes can be ASCII
+        short_words = "\u042d\u0442\u043e \u043c\u043e\u0439 \u0434\u043e\u043c. \u042d\u0442\u043e \u043d\u0430\u0448 \u043c\u0438\u0440."
+        self.assertFalse(convert.assumable_legacy(("<html><body><p>%s</p></body></html>" % short_words).encode("windows-1251")),
+                         "Cyrillic text of short words: no run of four, and no ASCII letters to speak of")
+        self.assertFalse(convert.assumable_legacy(b"<html><body><p>" + "\u65e5\u672c\u8a9e".encode("shift_jis") + b"</p></body></html>"),
+                         "Shift-JIS: a trail byte in the ASCII range breaks the runs")
+        self.assertFalse(convert.assumable_legacy(("<html><body><p>" + "\u039d\u03b1\u03b9 \u03ba\u03b1\u03b9 \u03bf\u03c7\u03b9" + "</p></body></html>").encode("iso-8859-7")))
+        # markup does not dilute the share: it is counted on the visible text
+        heavy = b"<html><head><script>" + b"var somethingLongAndAscii = 1;" * 200 + b"</script></head><body><p>" + short_words.encode("windows-1251") + b"</p></body></html>"
+        self.assertFalse(convert.assumable_legacy(heavy), "a script full of ASCII letters is not visible text")
+        # the first fact: a UTF-8 page with a stray byte, or cut inside a character, is not a single-byte text
+        broken = "<html><body><p>\u00c7a va tr\u00e8s bien, o\u00f9 \u00eates-vous ? Encore quelques mots pour le test.</p></body></html>".encode("utf-8")
+        for raw, why in ((broken.replace(b"? ", b"? \xff "), "one stray byte"), (broken[:broken.index("\u00e8".encode("utf-8")) + 1] + b" bien</p></body></html>", "cut inside a character")):
+            self.assertFalse(convert.assumable_legacy(raw), why)
+            with self.assertRaises(convert.ConvertError, msg=why) as ctx:
+                convert.convert(raw, "https://example.com/x", "response", "page", None)
+            self.assertEqual(ctx.exception.error_class, "invalid-utf8", why)
+        german = ("<p>Der Spa\u00df\u201c war gro\u00df, die M\u00e4dchen und die K\u00f6che h\u00f6rten \u00fcber die Stra\u00dfe hinweg zu, "
+                  "und alle anderen Leute in der Stadt gingen an diesem Abend ruhig nach Hause.</p>").encode("windows-1252")
+        self.assertIn(b"\xdf\x93", german, "a sharp s before a closing quote has the shape of a UTF-8 sequence")
+        self.assertTrue(convert.assumable_legacy(german), "...by accident: the other bytes above ASCII outnumber it")
+        # a run of no-break spaces (indentation in an old page) is not a word
+        self.assertTrue(convert.assumable_legacy(b"<p>plain English words of a sentence, indented\xa0\xa0\xa0\xa0\xa0\xa0 with no-break spaces and a caf\xe9</p>"))
+        self.assertTrue(convert.assumable_legacy(b"<p>abcdefghi\xe9</p>"), "one in ten is the boundary")
+        self.assertFalse(convert.assumable_legacy(b"<p>abcdefgh\xe9</p>"), "one in nine is over it")
+        for raw, name in ((short_words.encode("windows-1251"), "windows-1251"), ("\u65e5\u672c\u8a9e".encode("shift_jis"), "shift_jis")):
+            page = b"<html><body><p>" + raw + b"</p></body></html>"
+            with self.assertRaises(convert.ConvertError, msg=name) as ctx:
+                convert.convert(page, "https://example.com/x", "response", "page", None)
+            self.assertEqual((ctx.exception.error_class, str(ctx.exception)), ("invalid-utf8", "the raw does not decode as utf-8"), name)
+        # the strict form: the depth helpers read pages through decode(), which never assumes
+        with self.assertRaises(convert.ConvertError):
+            convert.decode(b"<p>a caf\xe9 among plain English words of a sentence</p>", None)
+        self.assertEqual(convert.decode_page(b"<p>a caf\xe9 among plain English words of a sentence</p>", None, assume=True)[1:], ("windows-1252", True))
+        with self.assertRaises(convert.ConvertError):
+            convert.decode_page(b"<p>a caf\xe9 among plain English words of a sentence</p>", None)
+        self.assertEqual(convert.decode_page("café".encode("utf-8"), None), ("café", "utf-8", False))
+
+    def test_a_page_of_a_site_capture_is_never_assumed(self):
+        """A23: the composite source.md of a site capture has no line per page that could say an encoding was
+        assumed, so a page of raw kind `site` keeps the strict order and fails as `invalid-utf8`; the site
+        report names it `convert-failed`."""
+        raw = ("<html><head><title>Caf\xe9</title></head><body><p>Un caf\xe9 avec plus de six mots dedans "
+               "pour le test \u2013 Charles.</p></body></html>").encode("windows-1252")
+        with self.assertRaises(convert.ConvertError) as ctx:
+            convert.convert(raw, "https://example.com/x", "site", "page", None)
+        self.assertEqual(ctx.exception.error_class, "invalid-utf8")
+        self.assertEqual(convert.convert(raw, "https://example.com/x", "response", "page", None).report["charset_assumed"], "windows-1252")
 
     def test_fetch_report_facts_travel_into_the_report(self):
         raw = read_fixture("cookie.html", binary=True)
@@ -355,19 +451,38 @@ class CaptureTextCLI(unittest.TestCase):
                          "the failure report records what was tried (G17)")
 
     def test_invalid_bytes_and_fetch_report_charset(self):
-        raw = "<html><body><p>Un caf\xe9 avec plus de six mots dedans pour le test.</p></body></html>".encode("windows-1252")
+        # a Cyrillic single-byte page that names no encoding: no assumption (A23), the fetch report's charset decodes it
+        raw = ("<html><body><p>\u041e\u0434\u043d\u043e \u043a\u0430\u0444\u0435 \u0438 \u0435\u0449\u0451 "
+               "\u0448\u0435\u0441\u0442\u044c \u0441\u043b\u043e\u0432 \u0434\u043b\u044f \u044d\u0442\u043e\u0433\u043e "
+               "\u0442\u0435\u0441\u0442\u0430.</p></body></html>").encode("windows-1251")
         rc, text, report, se = self.run_ct(None, raw_bytes=raw, extra=["--raw-kind", "rendered"])
         self.assertEqual(rc, 1)
         self.assertEqual(report["error_class"], "invalid-utf8")
         fr = os.path.join(self.dir, "fetch.json")
         with open(fr, "w") as fh:
-            json.dump({"schema": "mnemon-fetch/1", "method": "direct", "charset": "windows-1252", "kind": "page",
+            json.dump({"schema": "mnemon-fetch/1", "method": "direct", "charset": "windows-1251", "kind": "page",
                        "acquisition": {"outcome": "ok", "kind": None, "evidence": None, "visible_words": 12}, "metadata": {}}, fh)
         rc, text, report, se = self.run_ct(None, raw_bytes=raw, extra=["--raw-kind", "rendered", "--fetch-report", fr])
         self.assertEqual(rc, 0, se)
-        self.assertIn("café".encode("utf-8"), text)
+        self.assertIn("\u043a\u0430\u0444\u0435".encode("utf-8"), text)
         self.assertEqual(report["acquisition"], "ok")
         self.assertTrue(report["method"].startswith("direct+"))
+        self.assertNotIn("charset_assumed", report)
+
+    def test_an_unlabelled_western_page_converts_through_the_cli(self):
+        """A23 through capture-text.py: the page that failed in the field as `invalid-utf8` — ASCII text, one
+        0x96 dash, no label anywhere — converts, and the report says which encoding was assumed."""
+        raw = ("<html><head><title>Maker</title></head><body><p>You can't write or program well in units of an "
+               "hour.</p><p>\u2013 Charles and a caf\xe9 with more than six words.</p></body></html>").encode("windows-1252")
+        fr = os.path.join(self.dir, "fetch.json")
+        with open(fr, "w") as fh:
+            json.dump({"schema": "mnemon-fetch/1", "method": "direct", "charset": None, "content_type": "text/html", "kind": "page",
+                       "acquisition": {"outcome": "ok", "kind": None, "evidence": None, "visible_words": 24}, "metadata": {}}, fh)
+        rc, text, report, se = self.run_ct(None, raw_bytes=raw, extra=["--raw-kind", "response", "--fetch-report", fr])
+        self.assertEqual(rc, 0, se)
+        self.assertIn("\u2013 Charles and a café".encode("utf-8"), text)
+        self.assertEqual(report["charset_assumed"], "windows-1252")
+        self.assertEqual(report["repairs"]["html"]["charset_assumed"], 1)
 
     def test_deep_nesting_yields_a_report_not_a_traceback(self):
         """G8: 20 000 nested <div> and 6 000 never-closed <table><tr><td> convert into a report within 5 s —

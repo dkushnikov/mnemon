@@ -675,11 +675,11 @@ assert_not_contains "$out" "firecrawl:" "...and only those"
 sed -i.bak '/^external_fetch/d' "$CFG_DIR/instances/alpha.yaml"; rm -f "$CFG_DIR/instances/alpha.yaml.bak"
 
 run "$MNEMON" doctor
-assert_contains "$out" " canonical — canonicalization v2" "doctor: the canonical line names canonicalization v2"
+assert_contains "$out" " canonical — canonicalization v3" "doctor: the canonical line names canonicalization v3"
 if [[ -f "$MNEMON_ROOT/bin/capture-fetch.py" ]]; then
-  assert_contains "$out" "ok canonical — canonicalization v2 (capture-fetch.py --canonical-only; v1 receipts replay under v1)" "...answered by capture-fetch.py --canonical-only"
+  assert_contains "$out" "ok canonical — canonicalization v3 (capture-fetch.py --canonical-only; a receipt replays under the version it recorded)" "...answered by capture-fetch.py --canonical-only"
 else
-  assert_contains "$out" "warn canonical — canonicalization v2 expected, but bin/capture-fetch.py is not present" "...warns while the capture layer is absent from this engine"
+  assert_contains "$out" "warn canonical — canonicalization v3 expected, but bin/capture-fetch.py is not present" "...warns while the capture layer is absent from this engine"
 fi
 run "$MNEMON" doctor --json
 names=$(printf '%s' "$out" | jget '" ".join(c["name"] for c in d["checks"])')

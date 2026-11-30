@@ -39,12 +39,12 @@ class CanonicalFixture(unittest.TestCase):
 
 class Rules(unittest.TestCase):
     def test_version_constant(self):
-        """v2 is current; v1 stays callable and frozen — a share-tagged X URL keeps its `s` under v1 (a replay
-        of a v1 receipt binds the same key it always had), loses it under v2; an unknown version is refused."""
-        self.assertEqual(R.VERSION, 2)
-        self.assertEqual(R.VERSIONS, (1, 2))
+        """v3 is current; v1 and v2 stay callable and frozen — a share-tagged X URL keeps its `s` under v1 (a
+        replay of a v1 receipt binds the same key it always had), loses it under v2; an unknown version is refused."""
+        self.assertEqual(R.VERSION, 3)
+        self.assertEqual(R.VERSIONS, (1, 2, 3))
         with self.assertRaises(ValueError):
-            R.canonicalize("https://example.com/", version=3)
+            R.canonicalize("https://example.com/", version=4)
         self.assertEqual(R.canonicalize("https://example.com/", version=1).url, "https://example.com/")
         v1 = R.canonicalize("https://x.com/u/status/1?s=20&utm_source=m", version=1)
         self.assertEqual((v1.url, v1.version, v1.dropped_params, v1.host_rule), ("https://x.com/u/status/1?s=20", 1, ["utm_source"], None))
@@ -55,6 +55,37 @@ class Rules(unittest.TestCase):
         self.assertEqual(R.canonical_object("https://pub.substack.com/p/a?r=x", 1)["canonical_version"], 1)
         self.assertEqual(R.canonicalize("https://arxiv.org/abs/2401.12345v1", version=1).version, 1)
         self.assertEqual(R.canonicalize("https://youtu.be/abc", version=1).version, 1)
+
+    def test_version_3_drops_the_ad_click_and_analytics_keys(self):
+        """A24: v3 = v2 + TRACKING_KEYS_V3, on every host. v1 and v2 keep those keys: a replay of a receipt
+        recorded under them binds the key it always had."""
+        url = "https://ads.example.com/soshie?gad_source=1&gad_campaignid=23288585195&x=1"
+        v3 = R.canonicalize(url)
+        self.assertEqual((v3.url, v3.version, v3.dropped_params, v3.host_rule),
+                         ("https://ads.example.com/soshie?x=1", 3, ["gad_source", "gad_campaignid"], None))
+        self.assertEqual(R.canonicalize(url, version=3).url, v3.url)
+        for frozen in (1, 2):
+            self.assertEqual(R.canonicalize(url, version=frozen).url, url, "v%d keeps the click parameters" % frozen)
+        self.assertEqual(R.canonicalize("https://ads.example.com/soshie?gad_source=5&gclsrc=aw.ds&x=1").url, v3.url,
+                         "two clicks on one ad are one resource")
+        for key in ("gad_source", "gad_campaignid", "gclsrc", "li_fat_id", "ajs_aid", "ajs_uid", "ajs_event",
+                    "ajs_prop_campaign", "ajs_trait_plan", "AJS_PROP_X", "__hstc", "__hssc", "__hsfp"):
+            self.assertTrue(R.is_tracking_key(key), key)
+            self.assertTrue(R.is_tracking_key(key, 3), key)
+            self.assertFalse(R.is_tracking_key(key, 2), key)
+            self.assertFalse(R.is_tracking_key(key, 1), key)
+        for key in ("gad", "gadget_source", "ajs", "ajs_propx", "ajs_event_x", "li_fat", "hstc", "__hs", "GAD_SOURCE"):
+            self.assertFalse(R.is_tracking_key(key), "%s only resembles a listed key" % key)
+        for key in ("utm_source", "fbclid", "gclid"):
+            for version in R.VERSIONS:
+                self.assertTrue(R.is_tracking_key(key, version), "the v1 list holds under v%d" % version)
+        # the host rules of v2 still apply, after the global keys
+        x = R.canonicalize("https://x.com/u/status/1?s=20&gad_source=1")
+        self.assertEqual((x.url, x.dropped_params, x.host_rule), ("https://x.com/u/status/1", ["gad_source", "s"], "x"))
+        self.assertEqual(R.canonicalize("https://x.com/u/status/1?s=20&gad_source=1", version=2).url, "https://x.com/u/status/1?gad_source=1")
+        # idempotent, and a percent-encoded key is the same key
+        self.assertEqual(R.canonicalize(v3.url).url, v3.url)
+        self.assertEqual(R.canonicalize("https://example.com/p?gad%5Fsource=1&a=b").url, "https://example.com/p?a=b")
 
     def test_tracking_keys_constant(self):
         for key in ("utm_source", "utm_x", "fbclid", "hsCtaTracking", "hide_intro_popup", "_ga"):
@@ -139,14 +170,20 @@ class CanonicalOnlyCLI(unittest.TestCase):
         assert_same_keys(self, obj, fixture, "mnemon-canonical/1")
         self.assertEqual(obj["schema"], "mnemon-canonical/1")
         self.assertEqual(obj["canonical_url"], "https://example.com/post?s=alpha")
-        self.assertEqual(obj["canonical_version"], 2)
+        self.assertEqual(obj["canonical_version"], 3)
         rc, out, err = run_cli([os.path.join(BIN, "capture-fetch.py"), "--canonical-only", "--canonical-version", "1",
                                 "https://x.com/u/status/1?s=20"])
         self.assertEqual(rc, 0, err)
         self.assertEqual((json.loads(out)["canonical_url"], json.loads(out)["canonical_version"]), ("https://x.com/u/status/1?s=20", 1))
         rc, out, err = run_cli([os.path.join(BIN, "capture-fetch.py"), "--canonical-only", "https://x.com/u/status/1?s=20"])
-        self.assertEqual((json.loads(out)["canonical_url"], json.loads(out)["canonical_version"]), ("https://x.com/u/status/1", 2))
-        rc, out, err = run_cli([os.path.join(BIN, "capture-fetch.py"), "--canonical-only", "--canonical-version", "3", "https://x.com/"])
+        self.assertEqual((json.loads(out)["canonical_url"], json.loads(out)["canonical_version"]), ("https://x.com/u/status/1", 3))
+        rc, out, err = run_cli([os.path.join(BIN, "capture-fetch.py"), "--canonical-only", "--canonical-version", "2",
+                                "https://ads.example.com/l?gad_source=1"])
+        self.assertEqual((json.loads(out)["canonical_url"], json.loads(out)["canonical_version"]), ("https://ads.example.com/l?gad_source=1", 2),
+                         "v2 stays callable and keeps the click parameter (the replay of a v2 receipt)")
+        rc, out, err = run_cli([os.path.join(BIN, "capture-fetch.py"), "--canonical-only", "https://ads.example.com/l?gad_source=1"])
+        self.assertEqual((json.loads(out)["canonical_url"], json.loads(out)["canonical_version"]), ("https://ads.example.com/l", 3))
+        rc, out, err = run_cli([os.path.join(BIN, "capture-fetch.py"), "--canonical-only", "--canonical-version", "4", "https://x.com/"])
         self.assertEqual(rc, 2)
         self.assertEqual(obj["kind"], "page")
         self.assertEqual(obj["fetch_url"], "https://example.com/post?s=alpha")

@@ -56,5 +56,11 @@
  {"url": "https://substack.com/home/post/p-123456789?r=abc12", "canonical_url": "https://substack.com/home/post/p-123456789", "kind": "page", "requested_version": null, "note": "the apex /home/post form"},
  {"url": "https://somepub.substack.com/p/some-post?showWelcomeOnShare=true&x=1", "canonical_url": "https://somepub.substack.com/p/some-post?x=1", "kind": "page", "requested_version": null, "note": "showWelcomeOnShare is a share parameter on a publication host; other keys kept"},
  {"url": "example.com/no-scheme", "error": "invalid-url", "note": "a scheme-less string refused"},
- {"url": "", "error": "invalid-url", "note": "empty refused"}
+ {"url": "", "error": "invalid-url", "note": "empty refused"},
+ {"url": "https://ads.example.com/soshie?gad_source=1&gad_campaignid=23288585195", "canonical_url": "https://ads.example.com/soshie", "kind": "page", "requested_version": null, "note": "v3: Google Ads click parameters dropped (two clicks, one landing page)"},
+ {"url": "https://example.com/p?gclsrc=aw.ds&gclid=abc&x=1", "canonical_url": "https://example.com/p?x=1", "kind": "page", "requested_version": null, "note": "v3: gclsrc goes beside v1's gclid; a page key stays"},
+ {"url": "https://example.com/p?li_fat_id=0a1b-2c3d&page=2", "canonical_url": "https://example.com/p?page=2", "kind": "page", "requested_version": null, "note": "v3: LinkedIn's click id dropped"},
+ {"url": "https://example.com/p?ajs_event=Clicked&ajs_prop_campaign=x&ajs_trait_plan=pro&ajs_aid=1&ajs_uid=2&q=a", "canonical_url": "https://example.com/p?q=a", "kind": "page", "requested_version": null, "note": "v3: Segment's querystring API (ajs_event, ajs_prop_*, ajs_trait_*, ajs_aid, ajs_uid) dropped"},
+ {"url": "https://example.com/p?__hstc=1.2.3&__hssc=4.5.6&__hsfp=789&_hsenc=x&id=7", "canonical_url": "https://example.com/p?id=7", "kind": "page", "requested_version": null, "note": "v3: HubSpot's cross-domain cookies dropped beside v1's _hsenc"},
+ {"url": "https://example.com/p?gad=1&ajs=2&li_fat=3&__hs=4&gadget_source=5", "canonical_url": "https://example.com/p?gad=1&ajs=2&li_fat=3&__hs=4&gadget_source=5", "kind": "page", "requested_version": null, "note": "v3: a key that only resembles a listed one is a page key and stays"}
 ]

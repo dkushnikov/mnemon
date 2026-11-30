@@ -26,6 +26,9 @@ Behavior:
   deduplicated by (folder, sha256(row)) across that day's file, so a second edit on one day is
   kept too — and that file and its directory are fsynced first. If the file cannot be written
   the index is left untouched and the run exits 1. --no-hand-edit-report skips the step.
+  One case writes nothing (A22): the regenerated row is the existing row followed only by its
+  derived ` ⤳ superseded by` markers — a re-capture superseded the revision. The old text stays
+  whole in index.md, so there is nothing to preserve.
 - `## Collections` lists every `Collections/*.md` through the research reader (`lib_research.py`,
   phase 3a): status, item count, the question; a document the reader fails is listed with its
   first error. The Status table carries a Collections row.
@@ -490,6 +493,15 @@ def scan_sources(all_dirs: list[Path]) -> dict:
             'cycle_edges': len(cycle_edges), 'legacy': legacy, 'bookmarks': bookmarks, 'malformed': malformed}
 
 
+def superseded_markers(folder: Path, successors: dict[str, list[str]], sources_dir: Path) -> list[str]:
+    """The derived ` ⤳ superseded by [[…]]` markers of a folder's row, one per successor, in row order."""
+    out = []
+    for new in successors.get(folder.name, []):
+        title, target = folder_title(sources_dir / new)
+        out.append(f"{SUPERSEDED_SEP}[[Sources/{new}/{target}|{display_text(title)}]]")
+    return out
+
+
 def build_row(folder: Path, successors: dict[str, list[str]], sources_dir: Path) -> str | None:
     base = generate_entry(folder)
     if base is None:
@@ -498,10 +510,16 @@ def build_row(folder: Path, successors: dict[str, list[str]], sources_dir: Path)
     note = index_note(folder)
     if note:
         row += NOTE_SEP + note
-    for new in successors.get(folder.name, []):
-        title, target = folder_title(sources_dir / new)
-        row += f"{SUPERSEDED_SEP}[[Sources/{new}/{target}|{display_text(title)}]]"
-    return row
+    return row + ''.join(superseded_markers(folder, successors, sources_dir))
+
+
+def extended_by_markers(old: str, new: str, markers: list[str]) -> bool:
+    """True when `new` is `old` followed by the last one or more of the row's derived markers and
+    by nothing else (capture layer A22): a re-capture gave the old revision a successor, and the
+    regeneration appended its marker. The whole old row is still in index.md, so the lossless
+    rule of A1 has nothing to keep. Any other difference — a changed word, a marker the files do
+    not derive, a marker inserted before an existing one — is not this case."""
+    return any(old + ''.join(markers[i:]) == new for i in range(len(markers)))
 
 
 def sha256_text(s: str) -> str:
@@ -589,19 +607,27 @@ def reindex(vault: Path, hand_edit_report: bool = True) -> dict:
 
     entries = []
     regenerated: dict[str, str] = {}
+    markers: dict[str, list[str]] = {}
     for d in extracted_dirs:
         row = build_row(d, scan['successors'], sources_dir)
         if row:
             entries.append(row)
             regenerated[d.name] = row
+            markers[d.name] = superseded_markers(d, scan['successors'], sources_dir)
 
     # A1 — every existing row whose exact text is not the regenerated row of its folder (and every
-    # row of a folder that gets no row at all) is preserved before index.md is replaced.
+    # row of a folder that gets no row at all) is preserved before index.md is replaced. A22 — but
+    # a row that the regeneration only extends by its derived markers stays whole in index.md: it
+    # is not a replaced row, and nothing is written for it.
     replaced: list[tuple[str, str]] = []
     for folder, rows in existing.items():
         for row in rows:
-            if regenerated.get(folder) != row:
-                replaced.append((folder, row))
+            new_row = regenerated.get(folder)
+            if new_row == row:
+                continue
+            if new_row is not None and extended_by_markers(row, new_row, markers.get(folder, [])):
+                continue
+            replaced.append((folder, row))
     preserved = 0
     report_path = None
     if replaced:

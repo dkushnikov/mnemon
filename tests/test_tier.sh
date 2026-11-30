@@ -40,6 +40,23 @@ assert_contains "$(cat "$VAULT/index.md")" "1 bookmark(s) without an extract" "i
 assert_not_contains "$(cat "$VAULT/index.md")" "captured without extract.md" "...and not as a source captured without extract"
 [[ -d "$VSTATE/runs/bm-1" ]] && fail "attempt dir cleaned" "runs/bm-1 remains" || pass "the attempt dir is cleaned after the final receipt"
 
+# the card names the session that made it (A25): the receipt, and the card itself — it has no extract.md
+ctxfm() { awk -v k="$2" 'NR==1&&$0=="---"{f=1;next} f&&$0=="---"{exit} f&&$0=="capture_context:"{c=1;next} c&&substr($0,1,1)!=" "{exit} c{p="  "k": "; if(substr($0,1,length(p))==p){print substr($0,length(p)+1);exit}}' "$1"; }
+assert_eq "$(ctxfm "$src" session)" "" "a card made without a session carries no capture_context block"
+assert_eq "$(grep -c '^capture_context:' "$src" || true)" "0" "...not even an empty one"
+run_gw --url "https://example.com/with-session" --tier bookmark --session "Slack Saved — pass 3" --capture-id bm-s1
+assert_eq "$rc $(result status)" "0 bookmarked" "a bookmark with --session"
+srcs="$VAULT/Sources/$(result revision)/source.md"
+assert_eq "$(rget bm-s1 '.metadata.session')" "Slack Saved — pass 3" "the receipt records the session"
+assert_eq "$(ctxfm "$srcs" session)" "\"Slack Saved — pass 3\"" "the card records it too: capture_context.session, the key a full capture's extract.md carries"
+assert_eq "$(capfm "$srcs" text_sha256)" "\"$(body_sha "$srcs")\"" "...in the header: the body and its hash are the card's, unchanged"
+MNEMON_SESSION="from the caller's environment" run_gw --url "https://example.com/with-env-session" --tier bookmark --capture-id bm-s2
+assert_eq "$(ctxfm "$VAULT/Sources/$(result revision)/source.md" session)" "\"from the caller's environment\"" "without --session the card takes MNEMON_SESSION (contracts A13)"
+run_gw --url "https://example.com/with-odd-session" --tier bookmark --session "$(printf 'a\ttab, a "quote" and %0320d' 0)" --capture-id bm-s3
+odd="$(ctxfm "$VAULT/Sources/$(result revision)/source.md" session)"
+assert_contains "$odd" '"a tab, a \"quote\" and 000' "a control character becomes a space and a quote is escaped"
+assert_eq "$(printf '%s' "$odd" | python3 -c 'import json,sys; print(len(json.loads(sys.stdin.read())))')" "300" "...and the title is cut at 300 characters, as in extract.md"
+
 # a full request without --tier keeps its request hash (tier is bound only when bookmark)
 run_gw --url "https://example.com/full-1" --capture-id full-1
 assert_eq "$rc $(result status)" "0 extracted" "a full capture still extracts"
@@ -252,7 +269,7 @@ assert_eq "$(fm "$csrc" origin) $(fm "$csrc" resource_kind)" "file url" "origin 
 assert_eq "$(fm "$csrc" url)" "\"https://docs.example.com/document/d/ABC/edit?usp=sharing&utm_source=slack\"" "url: is the literal given URL"
 assert_eq "$(fm "$csrc" canonical_url)" "\"https://docs.example.com/document/d/ABC/edit?usp=sharing\"" "canonical_url: the computed v1 form"
 assert_eq "$(fm "$csrc" origin_path)" "\"$TEST_TMPDIR/doc-v1.md\"" "origin_path: the file"
-assert_eq "$(capfm "$csrc" canonical_version)" "2" "capture.canonical_version 2"
+assert_eq "$(capfm "$csrc" canonical_version)" "3" "capture.canonical_version 3"
 assert_eq "$(result canonical_url)" "https://docs.example.com/document/d/ABC/edit?usp=sharing" "RESULT:canonical_url printed"
 assert_eq "$(rget cu-1 '.request.resource_kind') $(rget cu-1 '.request.resource_key') $(rget cu-1 '.request.origin') $(rget cu-1 '.request.url')" "url https://docs.example.com/document/d/ABC/edit?usp=sharing file https://docs.example.com/document/d/ABC/edit?usp=sharing&utm_source=slack" "the request: resource url/canonical key, origin file, the literal url"
 assert_eq "$(rget cu-1 '.request.input_sha256')" "$(shasum -a 256 "$TEST_TMPDIR/doc-v1.md" | cut -c1-64)" "...input_sha256 binds the file's bytes"
@@ -329,6 +346,13 @@ run_gw --manifest "$TEST_TMPDIR/manifest2.json" --tier bookmark
 assert_eq "$rc $(rget bt-4 '.state') $(rget bt-5 '.state')" "0 bookmarked extracted" "--tier bookmark on the batch; an item's own tier outranks it"
 run_gw --manifest "$TEST_TMPDIR/manifest2.json" --canonical-url "https://example.com/one"
 assert_eq "$rc" "2" "--canonical-url on a batch is exit 2 (one document per item)"
+
+# ---------------------------------------------------------------------------------------------
+echo "--- a full capture keeps the session in extract.md, not in source.md (A25) ---"
+run_gw --url "https://example.com/full-with-session" --session "a full capture" --capture-id full-s1
+assert_eq "$rc $(result status)" "0 extracted" "a full capture with --session extracts"
+assert_eq "$(grep -c '^capture_context:' "$VAULT/Sources/$(result revision)/source.md" || true)" "0" "a full capture's source.md carries no capture_context: its extract.md does"
+assert_contains "$(cat "$VAULT/Sources/$(result revision)/extract.md")" '  session: "a full capture"' "...as before"
 
 cleanup_capture_test
 summary

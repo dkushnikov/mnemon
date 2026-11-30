@@ -566,7 +566,7 @@ mk_legacy 2026-09-01_aaaa0001 350 'url: "https://example.com/a"'; mk_extract 202
 mk_legacy 2026-09-02_bbbb0002 350 'url: "https://example.com/b"' 'supersedes: "2026-09-01_aaaa0001"'; mk_extract 2026-09-02_bbbb0002 5
 doc
 assert_eq "$(line_of store/supersedes)" "warn store/supersedes — 1 edges, 0 dangling, 0 cycles; 1 cross-resource edge (2026-09-02_bbbb0002 → 2026-09-01_aaaa0001)" "I4 warn only; no incomplete mark"
-assert_eq "$(line_of store/identity)" "ok store/identity — 1 current revisions, 0 share a resource (resource_sha256 · canonical URL v2); unkeyed 0 (non-url legacy)" "I2: the superseded revision is not current"
+assert_eq "$(line_of store/identity)" "ok store/identity — 1 current revisions, 0 share a resource (resource_sha256 · canonical URL v3); unkeyed 0 (non-url legacy)" "I2: the superseded revision is not current"
 
 echo "--- I2/I4: one managed revision supersedes two legacy duplicates of its resource (a block list, O9) ---"
 fresh_vault o9
@@ -576,7 +576,7 @@ mk_pair 2026-09-03_dup00003 350 7 'url: "https://example.com/dup"' 'canonical_ur
   'supersedes:'$'\n''  - "2026-09-01_dup00001"'$'\n''  - "Sources/2026-09-02_dup00002/extract"'
 doc
 assert_eq "$(line_of store/supersedes)" "ok store/supersedes — 2 edges, 0 dangling, 0 cycles" "I4: one source.md naming two predecessors is two edges of one resource (no cross-resource edge)"
-assert_eq "$(line_of store/identity)" "ok store/identity — 1 current revisions, 0 share a resource (resource_sha256 · canonical URL v2); unkeyed 0 (non-url legacy)" "I2: the pair of legacy duplicates is superseded — only the managed revision is current"
+assert_eq "$(line_of store/identity)" "ok store/identity — 1 current revisions, 0 share a resource (resource_sha256 · canonical URL v3); unkeyed 0 (non-url legacy)" "I2: the pair of legacy duplicates is superseded — only the managed revision is current"
 doc --json
 assert_eq "$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); c=[x for x in d["checks"] if x["name"]=="store/supersedes"][0]; print(c["counts"]["edges"], c["counts"]["fan_out"], c["counts"]["current_incomplete"])')" "2 0 False" "I4 JSON: two edges, no fan-out, current complete"
 doc --brief
@@ -743,6 +743,21 @@ assert_eq "$rc" "0" "status exits 0"
 assert_contains "$out" "Extracted: 90" "status takes Extracted from lib_vault: folders with extract.md (90), not the word count"
 assert_contains "$out" "By status: extracted 85 · dismissed 0 · legacy words 2 · empty 2 · unknown 1" "status shows the stored words as a breakdown"
 assert_contains "$out" "Superseded: " "status keeps its other counters"
+# `Recent additions` takes the newest five folders. The reader of that list must read its whole input: a reader
+# that closes the pipe after five lines (`head -5`) fails the producer under pipefail whenever the producer
+# is still writing — the `sort` of uutils coreutils on a loaded CI runner, whose SIGPIPE is ignored, ended
+# `status` with exit 1 that way. The stub is such a producer: it writes one line at a time and waits after
+# the sixth, so a reader that left after five is gone before the seventh.
+SLOW="$TEST_TMPDIR/slow-sort"; mkdir -p "$SLOW"
+REAL_SORT="$(command -v sort)"
+cat > "$SLOW/sort" <<EOF
+#!/usr/bin/env bash
+"$REAL_SORT" "\$@" | { n=0; while IFS= read -r line; do printf '%s\n' "\$line" || exit 1; n=\$((n + 1)); [ \$n -eq 6 ] && sleep 0.3; done; exit 0; }
+EOF
+chmod +x "$SLOW/sort"
+run env PATH="$SLOW:$PATH" "$MNEMON" --config "$TEST_TMPDIR/dirty.yaml" status
+assert_eq "$rc" "0" "status exits 0 when the list of folders is still being written after its fifth line"
+assert_eq "$(printf '%s\n' "$out" | sed -n '/^Recent additions:/,$p' | grep -c '^  20')" "5" "...and still lists the newest five"
 run python3 "$LIBV" --vault "$DIRTY" --status-counts
 assert_contains "$out" "extracted=90" "lib_vault --status-counts: the same number"
 before="$(snap "$DIRTY" "$ARCHIVE" "$CLEAN" "$CARCH")"
@@ -804,6 +819,20 @@ assert_eq "$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.s
 rm -rf "$VAULT/Sources/$XS3" "$VAULT/Sources/$XS4"
 doc
 assert_eq "$(status_of store/identity)" "warn" "I2: with only the pre-rule pair left the check is a warn, not a fail"
+echo "--- I2: the rule moved again (v2 → v3, capture layer A24): two revisions of one ad landing page, recorded under v2, are a pre-rule pair ---"
+VAULT="$TEST_TMPDIR/prerule3"; mkdir -p "$VAULT/Sources" "$VAULT/_meta"
+AD1=2026-11-20_ad000001; AD2=2026-11-21_ad000002; AD3=2026-11-22_ad000003; AD4=2026-11-23_ad000004
+mk_pair "$AD1" 350 5 'url: "https://ads.example.com/l?gad_source=1"' 'canonical_url: "https://ads.example.com/l?gad_source=1"' '  canonical_version: 2'
+mk_pair "$AD2" 350 5 'url: "https://ads.example.com/l?gad_source=2&gad_campaignid=9"' 'canonical_url: "https://ads.example.com/l?gad_source=2&gad_campaignid=9"' '  canonical_version: 2'
+doc
+assert_eq "$(status_of store/identity)" "warn" "I2: two click variants recorded under v2 warn, never fail: they were distinct identities when captured"
+assert_contains "$(line_of store/identity)" "pre-rule 1 (canonicalization moved; mnemon audit --canonical)" "I2: ...counted as a pre-rule pair with the audit door"
+assert_contains "$(line_of store/identity)" "(resource_sha256 · canonical URL v3)" "I2: ...compared under the current rules"
+# the same two variants recorded under v3 would be a dedup bypass: one identity under the rules they were captured under
+mk_pair "$AD3" 350 5 'url: "https://ads.example.com/m?gad_source=1"' 'canonical_url: "https://ads.example.com/m"' '  canonical_version: 3'
+mk_pair "$AD4" 350 5 'url: "https://ads.example.com/m?gad_source=2"' 'canonical_url: "https://ads.example.com/m"' '  canonical_version: 3'
+doc
+assert_eq "$(status_of store/identity)" "fail" "I2: two revisions of one v3 identity are a real duplicate (fail)"
 
 echo "--- I2: a legacy-only duplicate group is a warning (pre-contract); a group with a managed revision fails ---"
 VAULT="$TEST_TMPDIR/legdup"; mkdir -p "$VAULT/Sources" "$VAULT/_meta"
@@ -897,6 +926,42 @@ VAULT="$TEST_TMPDIR/cr-noledger"; mkdir -p "$VAULT/Sources" "$VAULT/_meta"
 mk_legacy "$CR2" 350 'url: "https://cr.example.com/two"'; mk_extract "$CR2" 5
 doc --writer-host "$THIS_HOST"
 assert_contains "$(line_of store/ledger)" "ok store/ledger — not probed: no ledger yet — nothing captured" "I7: on the writer host with nothing managed and no ledger, 'no ledger yet', not 'state lost'"
+echo "--- I7: a revision name captured again after its folder was removed — the earlier receipts are history, not a contradiction ---"
+# The folder holds the capture its own source.md names (capture_id cap-<folder>); that capture's receipt
+# agrees with the body. Earlier receipts of the same revision name carry the hash of a body that is gone.
+fresh_vault reuse
+RUL="$TEST_TMPDIR/reuse-ledger"; mkdir -p "$RUL/captures"
+RU1=2026-11-25_ru000001; RU2=2026-11-25_ru000002; RU3=2026-11-25_ru000003; RU4=2026-11-25_ru000004
+OLD_A="$(printf 'the first body' | shasum -a 256 | cut -c1-64)"; OLD_B="$(printf 'the second body' | shasum -a 256 | cut -c1-64)"
+ORIGIN=text; COMPLETENESS=-
+mk_pair "$RU1" 350 5; mk_pair "$RU4" 350 5
+mk_receipt "$RUL" "cap-$RU1" extracted "$RU1" "$(sha_body "$VAULT/Sources/$RU1/source.md")"
+mk_receipt "$RUL" r-old-a extracted "$RU1" "$OLD_A"
+mk_receipt "$RUL" r-old-b source-published "$RU1" "$OLD_B"
+mk_receipt "$RUL" "cap-$RU4" bookmarked "$RU4" "$(sha_body "$VAULT/Sources/$RU4/source.md")"
+mk_receipt "$RUL" r-old-c extracted "$RU4" "$OLD_A"
+doc --state-dir "$RUL"
+assert_eq "$(line_of store/ledger)" "ok store/ledger — 2 managed revisions, 2 receipts consistent; 3 of an earlier capture under a reused revision name (r-old-a, r-old-b, r-old-c); 0 incomplete" "I7: the holder's receipt matches the body; the earlier receipts of the name are counted and named, and the check stays ok"
+doc --state-dir "$RUL" --json
+assert_eq "$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); c=[x for x in d["checks"] if x["name"]=="store/ledger"][0]; print(c["status"], c["counts"]["replaced"], c["counts"]["contradict"], c["counts"]["consistent"], sorted(i["id"] for i in c["items"] if i.get("class") == "replaced"))')" "ok 3 0 2 ['$RU1', '$RU1', '$RU4']" "I7 --json: counts.replaced, no contradiction, one item per earlier receipt (class replaced)"
+doc --state-dir "$RUL" --list store/ledger
+assert_contains "$out" "info: receipt r-old-a (text_sha256 ${OLD_A:0:12}…) is of another capture under this name; the folder holds capture cap-$RU1, whose receipt matches the body" "I7 --list: the item says which capture the folder holds"
+# what stays a failure: (1) the holder's own receipt contradicts the body (the source was edited after the
+# capture) — then no receipt of the name is excused; (2) source.md names a capture the ledger does not hold
+mk_pair "$RU2" 350 5
+RU2_AT_CAPTURE="$(sha_body "$VAULT/Sources/$RU2/source.md")"
+printf 'an edit after capture\n' >> "$VAULT/Sources/$RU2/source.md"
+mk_receipt "$RUL" "cap-$RU2" extracted "$RU2" "$RU2_AT_CAPTURE"
+mk_receipt "$RUL" r-old-d extracted "$RU2" "$OLD_A"
+mk_pair "$RU3" 350 5
+mk_receipt "$RUL" r-old-e extracted "$RU3" "$OLD_B"
+unset ORIGIN COMPLETENESS
+doc --state-dir "$RUL"
+assert_eq "$(status_of store/ledger)" "fail" "I7: an edited holder and a name whose holder the ledger does not know still fail"
+assert_contains "$(line_of store/ledger)" "3 contradict the files (cap-$RU2, r-old-d, r-old-e)" "I7: ...the holder whose hash predates the edit, the earlier receipt beside it, and the receipt of a name without a holder"
+assert_contains "$(line_of store/ledger)" "3 of an earlier capture under a reused revision name (r-old-a, r-old-b, r-old-c)" "I7: ...while the excused receipts stay excused"
+assert_not_contains "$(line_of store/ledger)" "without a receipt" "I7: a revision that only a contradicting receipt names is not 'without a receipt'"
+
 VAULT="$TEST_TMPDIR/cr-nosources"; mkdir -p "$VAULT/_meta"
 doc --json
 assert_eq "$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["snapshot"]["complete"], d["summary"]["not_probed"], d["summary"]["diagnostics_fail"])')" "False 14 1" "a vault without Sources/ is as unobserved as an unlistable one"

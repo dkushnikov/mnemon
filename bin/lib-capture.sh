@@ -2955,7 +2955,7 @@ cap_reconvert() {
 # source.md (§3.3) — gateway-owned frontmatter + capture-text bytes, published by directory rename
 # ---------------------------------------------------------------------------------------------
 cap_source_frontmatter() {   # > stdout
-  local title="${TITLE:-}" author="${AUTHOR:-}" archive_name="" sup="$SUPERSEDES" sup_item manifest="-"
+  local title="${TITLE:-}" author="${AUTHOR:-}" archive_name="" sup="$SUPERSEDES" sup_item manifest="-" card_session=""
   [[ -z "$title" && -n "${ACQ_TITLE:-}" ]] && title="$ACQ_TITLE"
   [[ -n "$title" ]] && title="$(cap_norm "$title" 300)"
   [[ -z "$author" && -n "${ACQ_AUTHOR:-}" ]] && author="$ACQ_AUTHOR"
@@ -2995,6 +2995,13 @@ cap_source_frontmatter() {   # > stdout
   [[ -n "$IMPORT_SOURCE" ]] && printf 'import_source: %s\n' "$(cap_q "$IMPORT_SOURCE")"
   [[ -n "$IMPORT_REF" ]] && printf 'import_ref: %s\n' "$(cap_q "$IMPORT_REF")"
   [[ -n "$IMPORT_BATCH" ]] && printf 'import_batch: %s\n' "$(cap_q "$IMPORT_BATCH")"
+  # a bookmark card has no extract.md, so the card itself names the session that made it (capture
+  # layer A25): the block and the key a full capture's extract.md carries, normalized the same way
+  # (control characters become spaces, 300 characters). No session, no block.
+  if [[ "${TIER:-full}" == "bookmark" && -n "${SESSION:-}" ]]; then
+    card_session="$(cap_norm "$(printf '%s' "$SESSION" | tr '\000-\037\177' ' ')" 300)"
+    [[ -n "$card_session" ]] && printf 'capture_context:\n  session: %s\n' "$(cap_q "$card_session")"
+  fi
   [[ -n "${ACQ_PAGES:-}" && "$ACQ_PAGES" =~ ^[0-9]+$ ]] && printf 'pages: %s\n' "$ACQ_PAGES"
   # the gateway's metadata lines (final_url, declared_canonical_url, arxiv_*, published, media,
   # transcript languages, folded_sources / site_pages of a site capture) and the depth manifest's

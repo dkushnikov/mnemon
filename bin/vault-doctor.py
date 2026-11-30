@@ -88,6 +88,8 @@ FOLDER_FREE_CHECKS = ("store/guide-version", "data/reader-context", "human/ratif
 RATING_HI = 7
 READER_CONTEXT_DEFAULT_DAYS = 14
 COMPLETENESS_VALUES = ("complete", "partial", "blocked", "unknown")
+# the receipt states that claim a published revision (I7 compares these with the files)
+LEDGER_TERMINAL = ("extracted", "source-published", "bookmarked")
 # S5 — one form per key; integers; days. Any other line of the section is a radius-parse diagnostic.
 RADIUS_RES = (
     ("seeds", re.compile(r"^seeds:\s*(\d+)\s+open\s*[·,;]\s*(\d+)\s+days?\s*$")),
@@ -524,9 +526,24 @@ def check_ledger(scan: dict, cfg: dict) -> Check:
     by_name = scan["by_name"]
     consistent = 0
     contradict: List[str] = []
+    replaced: List[str] = []
     integrity: List[str] = []
     incomplete = 0
     named: set = set()
+    # The holder of a revision (vault store v1.7): the terminal receipt of the capture that the
+    # folder's own source.md names, when that receipt's text_sha256 is the body's. A revision name
+    # is free again once its folder is gone and its receipt is final, so a later capture can take
+    # it; the earlier receipt then names a body that is no longer in the vault.
+    holders: Dict[str, str] = {}
+    for rc in ledger["receipts"]:
+        if rc["state"] not in LEDGER_TERMINAL or not rc["revision"] or not rc["text_sha256"]:
+            continue
+        rec = by_name.get(rc["revision"])
+        if rec is None or not rec["has_source"] or rec["klass"] != "managed":
+            continue
+        cid = rc["capture_id"] or rc["id"]
+        if (rec.get("src") or {}).get("capture_id") == cid and rec["body_sha256"] == rc["text_sha256"]:
+            holders[rc["revision"]] = cid
     for rc in ledger["receipts"]:
         state = rc["state"]
         if rc["revision"]:
@@ -548,7 +565,7 @@ def check_ledger(scan: dict, cfg: dict) -> Check:
             c.add("warn", {"id": rc["revision"] or rc["id"], "reason": "receipt %s in integrity-error%s (%s)" % (rc["id"], "/" + klass if klass else "", why),
                            "rating": None, "words": None})
             continue
-        if state not in ("extracted", "source-published", "bookmarked") or not rc["revision"]:
+        if state not in LEDGER_TERMINAL or not rc["revision"]:
             continue
         rec = by_name.get(rc["revision"])
         if rec is None or not rec["has_source"]:
@@ -556,9 +573,18 @@ def check_ledger(scan: dict, cfg: dict) -> Check:
             c.add("fail", {"id": rc["revision"], "reason": "receipt %s (%s) names a revision that is missing" % (rc["id"], state),
                            "rating": None, "words": None})
         elif rc["text_sha256"] and rec["body_sha256"] != rc["text_sha256"]:
-            contradict.append(rc["id"])
-            c.add("fail", item(rec, "receipt %s text_sha256 %s… ≠ source.md body %s…" % (
-                rc["id"], rc["text_sha256"][:12], (rec["body_sha256"] or "none")[:12]), "managed"))
+            holder = holders.get(rc["revision"])
+            if holder is not None and holder != (rc["capture_id"] or rc["id"]):
+                # the folder holds another capture, and that capture's receipt agrees with the body:
+                # this receipt is the record of a body that was removed, not a contradiction of the
+                # files. Informational — it never raises the status, and no door clears it.
+                replaced.append(rc["id"])
+                c.items.append(item(rec, "info: receipt %s (text_sha256 %s…) is of another capture under this name; the folder holds "
+                                         "capture %s, whose receipt matches the body" % (rc["id"], rc["text_sha256"][:12], holder), "replaced"))
+            else:
+                contradict.append(rc["id"])
+                c.add("fail", item(rec, "receipt %s text_sha256 %s… ≠ source.md body %s…" % (
+                    rc["id"], rc["text_sha256"][:12], (rec["body_sha256"] or "none")[:12]), "managed"))
         else:
             consistent += 1
     without: List[str] = []
@@ -568,10 +594,12 @@ def check_ledger(scan: dict, cfg: dict) -> Check:
             c.add("warn", item(r, "managed revision without a receipt (state lost; replay restores it)", "managed"))
     c.counts = {"managed": len(managed), "receipts": len(ledger["receipts"]), "consistent": consistent,
                 "contradict": len(contradict), "integrity_error": len(integrity), "without_receipt": len(without),
-                "incomplete": incomplete, "unreadable": ledger["unreadable"]}
+                "incomplete": incomplete, "unreadable": ledger["unreadable"], "replaced": len(replaced)}
     parts = ["%d managed revisions, %d receipts consistent" % (len(managed), consistent)]
     if contradict:
         parts.append("%d contradict the files (%s)" % (len(contradict), names(contradict)))
+    if replaced:
+        parts.append("%d of an earlier capture under a reused revision name (%s)" % (len(replaced), names(replaced)))
     if integrity:
         parts.append("integrity-error %d (%s)" % (len(integrity), names(integrity)))
     if without:
