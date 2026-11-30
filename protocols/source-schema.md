@@ -28,6 +28,7 @@ The frontmatter is written by the gateway before any model runs; the model never
 | `origin_path` / `ref_path` | string | `--file` / `ref:vault` | The local file or the vault note the capture came from |
 | `context` | string | Yes | The capture context — one of the contexts the instance charter declares (`## Contexts`); the gateway refuses an undeclared one |
 | `import_source`, `import_ref`, `import_batch` | string | Inbox / batch | The producer label, the envelope id, the batch id |
+| `capture_context.session` | string | Bookmark cards made with a session | The session the card was made in (`--session`, else `MNEMON_SESSION`). A full capture carries it in `extract.md`; a card has no `extract.md`, so the card carries it |
 | `pages` | integer | PDFs | From `pdfinfo` when available |
 | `final_url`, `declared_canonical_url`, `published`, `arxiv_version`, `media.*`, `transcript_language`, `folded_sources`, `site_pages`, … | — | When known | The acquisition's metadata lines (the capture layer §4.1, §4.3) |
 | `capture` | block | Yes (managed captures) | How the text was produced — see below |

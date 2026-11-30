@@ -1142,3 +1142,18 @@ The skill's text has no suite. Its gate is a fresh reader of the text against th
 **What A1 still covers.** Every other difference is a replaced row and is preserved as before: a changed word of the row; an `index_note` that appeared or changed; a marker that the files do not derive (a hand-written one); a marker whose text changed (the successor's title, or `source` → `extract`); a marker inserted before an existing one. No suffix is stripped to decide anything: the test is that the old text survives whole.
 
 **Tests.** `tests/test_reindex.sh`, block «a re-capture marks the old row»: the old row gains the marker and the report stays byte-identical; a second successor extends the row again; a hand-written marker, a changed marker title, a hand remark and an inserted marker are each preserved.
+
+### A25 — a bookmark card names the session that made it
+
+**What happened.** `mnemon add --tier bookmark … --session "<title>"` recorded the session in the receipt and nowhere in the vault. A full capture carries it in `extract.md` (`capture_context.session`, capture contracts A13); a card has no `extract.md`, and `source.md` had no key for it. The receipt is machine-local state. So 246 cards of one batch carried no trace of the session that made them.
+
+**The rule.** The `source.md` of a bookmark card carries the block and the key that a full capture's `extract.md` carries:
+
+```yaml
+capture_context:
+  session: "<title>"
+```
+
+The gateway writes it after the `import_*` lines, only for `tier: bookmark` and only when the session is not empty. It normalizes the value as `extract.md` does: a control character becomes a space, and 300 characters is the limit. The session is the receipt's (`--session`, else `MNEMON_SESSION`, A13), so a replay writes the session of the first request. The body of the card and its `capture.text_sha256` do not change. A full capture's `source.md` carries no such block. A card made before this rule carries none either, and no tool adds one: `source.md` is immutable.
+
+**Tests.** `tests/test_tier.sh`: a card without a session has no block; `--session` reaches the receipt and the card; `MNEMON_SESSION` is the fallback; a tab, a quote and a 320-character title are normalized; a full capture keeps the session in `extract.md` only.
