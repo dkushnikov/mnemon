@@ -897,6 +897,42 @@ VAULT="$TEST_TMPDIR/cr-noledger"; mkdir -p "$VAULT/Sources" "$VAULT/_meta"
 mk_legacy "$CR2" 350 'url: "https://cr.example.com/two"'; mk_extract "$CR2" 5
 doc --writer-host "$THIS_HOST"
 assert_contains "$(line_of store/ledger)" "ok store/ledger — not probed: no ledger yet — nothing captured" "I7: on the writer host with nothing managed and no ledger, 'no ledger yet', not 'state lost'"
+echo "--- I7: a revision name captured again after its folder was removed — the earlier receipts are history, not a contradiction ---"
+# The folder holds the capture its own source.md names (capture_id cap-<folder>); that capture's receipt
+# agrees with the body. Earlier receipts of the same revision name carry the hash of a body that is gone.
+fresh_vault reuse
+RUL="$TEST_TMPDIR/reuse-ledger"; mkdir -p "$RUL/captures"
+RU1=2026-11-25_ru000001; RU2=2026-11-25_ru000002; RU3=2026-11-25_ru000003; RU4=2026-11-25_ru000004
+OLD_A="$(printf 'the first body' | shasum -a 256 | cut -c1-64)"; OLD_B="$(printf 'the second body' | shasum -a 256 | cut -c1-64)"
+ORIGIN=text; COMPLETENESS=-
+mk_pair "$RU1" 350 5; mk_pair "$RU4" 350 5
+mk_receipt "$RUL" "cap-$RU1" extracted "$RU1" "$(sha_body "$VAULT/Sources/$RU1/source.md")"
+mk_receipt "$RUL" r-old-a extracted "$RU1" "$OLD_A"
+mk_receipt "$RUL" r-old-b source-published "$RU1" "$OLD_B"
+mk_receipt "$RUL" "cap-$RU4" bookmarked "$RU4" "$(sha_body "$VAULT/Sources/$RU4/source.md")"
+mk_receipt "$RUL" r-old-c extracted "$RU4" "$OLD_A"
+doc --state-dir "$RUL"
+assert_eq "$(line_of store/ledger)" "ok store/ledger — 2 managed revisions, 2 receipts consistent; 3 of an earlier capture under a reused revision name (r-old-a, r-old-b, r-old-c); 0 incomplete" "I7: the holder's receipt matches the body; the earlier receipts of the name are counted and named, and the check stays ok"
+doc --state-dir "$RUL" --json
+assert_eq "$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); c=[x for x in d["checks"] if x["name"]=="store/ledger"][0]; print(c["status"], c["counts"]["replaced"], c["counts"]["contradict"], c["counts"]["consistent"], sorted(i["id"] for i in c["items"] if i.get("class") == "replaced"))')" "ok 3 0 2 ['$RU1', '$RU1', '$RU4']" "I7 --json: counts.replaced, no contradiction, one item per earlier receipt (class replaced)"
+doc --state-dir "$RUL" --list store/ledger
+assert_contains "$out" "info: receipt r-old-a (text_sha256 ${OLD_A:0:12}…) is of another capture under this name; the folder holds capture cap-$RU1, whose receipt matches the body" "I7 --list: the item says which capture the folder holds"
+# what stays a failure: (1) the holder's own receipt contradicts the body (the source was edited after the
+# capture) — then no receipt of the name is excused; (2) source.md names a capture the ledger does not hold
+mk_pair "$RU2" 350 5
+RU2_AT_CAPTURE="$(sha_body "$VAULT/Sources/$RU2/source.md")"
+printf 'an edit after capture\n' >> "$VAULT/Sources/$RU2/source.md"
+mk_receipt "$RUL" "cap-$RU2" extracted "$RU2" "$RU2_AT_CAPTURE"
+mk_receipt "$RUL" r-old-d extracted "$RU2" "$OLD_A"
+mk_pair "$RU3" 350 5
+mk_receipt "$RUL" r-old-e extracted "$RU3" "$OLD_B"
+unset ORIGIN COMPLETENESS
+doc --state-dir "$RUL"
+assert_eq "$(status_of store/ledger)" "fail" "I7: an edited holder and a name whose holder the ledger does not know still fail"
+assert_contains "$(line_of store/ledger)" "3 contradict the files (cap-$RU2, r-old-d, r-old-e)" "I7: ...the holder whose hash predates the edit, the earlier receipt beside it, and the receipt of a name without a holder"
+assert_contains "$(line_of store/ledger)" "3 of an earlier capture under a reused revision name (r-old-a, r-old-b, r-old-c)" "I7: ...while the excused receipts stay excused"
+assert_not_contains "$(line_of store/ledger)" "without a receipt" "I7: a revision that only a contradicting receipt names is not 'without a receipt'"
+
 VAULT="$TEST_TMPDIR/cr-nosources"; mkdir -p "$VAULT/_meta"
 doc --json
 assert_eq "$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["snapshot"]["complete"], d["summary"]["not_probed"], d["summary"]["diagnostics_fail"])')" "False 14 1" "a vault without Sources/ is as unobserved as an unlistable one"
