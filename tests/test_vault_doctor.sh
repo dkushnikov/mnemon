@@ -743,6 +743,21 @@ assert_eq "$rc" "0" "status exits 0"
 assert_contains "$out" "Extracted: 90" "status takes Extracted from lib_vault: folders with extract.md (90), not the word count"
 assert_contains "$out" "By status: extracted 85 · dismissed 0 · legacy words 2 · empty 2 · unknown 1" "status shows the stored words as a breakdown"
 assert_contains "$out" "Superseded: " "status keeps its other counters"
+# `Recent additions` takes the newest five folders. The reader of that list must read its whole input: a reader
+# that closes the pipe after five lines (`head -5`) fails the producer under pipefail whenever the producer
+# is still writing — the `sort` of uutils coreutils on a loaded CI runner, whose SIGPIPE is ignored, ended
+# `status` with exit 1 that way. The stub is such a producer: it writes one line at a time and waits after
+# the sixth, so a reader that left after five is gone before the seventh.
+SLOW="$TEST_TMPDIR/slow-sort"; mkdir -p "$SLOW"
+REAL_SORT="$(command -v sort)"
+cat > "$SLOW/sort" <<EOF
+#!/usr/bin/env bash
+"$REAL_SORT" "\$@" | { n=0; while IFS= read -r line; do printf '%s\n' "\$line" || exit 1; n=\$((n + 1)); [ \$n -eq 6 ] && sleep 0.3; done; exit 0; }
+EOF
+chmod +x "$SLOW/sort"
+run env PATH="$SLOW:$PATH" "$MNEMON" --config "$TEST_TMPDIR/dirty.yaml" status
+assert_eq "$rc" "0" "status exits 0 when the list of folders is still being written after its fifth line"
+assert_eq "$(printf '%s\n' "$out" | sed -n '/^Recent additions:/,$p' | grep -c '^  20')" "5" "...and still lists the newest five"
 run python3 "$LIBV" --vault "$DIRTY" --status-counts
 assert_contains "$out" "extracted=90" "lib_vault --status-counts: the same number"
 before="$(snap "$DIRTY" "$ARCHIVE" "$CLEAN" "$CARCH")"

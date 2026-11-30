@@ -1424,8 +1424,12 @@ case "$ACTION" in
     echo "Chunked: ${counts##*chunked=}"
     echo ""
     echo "Recent additions:"
-    find "$VAULT_PATH/Sources" -maxdepth 1 -mindepth 1 -type d -name "20*" 2>/dev/null | sort -r | head -5 | while read -r d; do
-      title=$(grep '^title:' "$d/extract.md" 2>/dev/null | head -1 | sed 's/^title:[[:space:]]*//' | tr -d '"' || echo "untitled")
+    # The newest five. `sed -n 1,5p` reads its whole input. A reader that closes the pipe after five
+    # lines (`head -5`) fails the producer under pipefail whenever the producer is still writing:
+    # the `sort` of uutils coreutils on a loaded host whose SIGPIPE is ignored (a CI runner) ended
+    # this command with exit 1 that way. `grep -m1` stops by itself for the same reason.
+    find "$VAULT_PATH/Sources" -maxdepth 1 -mindepth 1 -type d -name "20*" 2>/dev/null | sort -r | sed -n '1,5p' | while read -r d; do
+      title=$(grep -m1 '^title:' "$d/extract.md" 2>/dev/null | sed 's/^title:[[:space:]]*//' | tr -d '"' || echo "untitled")
       echo "  $(basename "$d") — $title"
     done
     ;;
