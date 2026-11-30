@@ -59,7 +59,7 @@ Commands:
                              (docs/research.md); --propose: proposals only (stale → rebind, …)
   research apply <id> --by <who> | delete <page> | ask --task-id <id> --question <q> | synthesize … | triage --propose
   audit [--cutoff DATE]      Archive consistency audit
-  audit --canonical          Folders whose URLs coincide under the current canonicalization (v2; read-only)
+  audit --canonical          Folders whose URLs coincide under the current canonicalization (v3; read-only)
   audit text-mismatch [--all-url] [--cited] [--json] [--timeout <s>]
                              Text mismatch candidates: revisions whose source.md text does not occur in
                              the text their retained raw converts to now (pre-contract url revisions;
