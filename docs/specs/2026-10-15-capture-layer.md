@@ -1160,6 +1160,31 @@ Then the page is decoded as windows-1252, strictly. The report says so: `charset
 
 **Tests.** `tests/capture_layer/test_convert.py`: the unlabelled Western page converts, with the dash and the accented letter right and the assumption in the report (by the library and through `capture-text.py`); a fetch report without a charset is the same case; valid UTF-8 without a label assumes nothing; a `<meta charset>` or a `Content-Type` that names UTF-8 over such bytes fails; an unlabelled windows-1251 page fails and decodes with the fetch report's charset; a byte undefined in windows-1252 fails; the run boundary (three stands, four does not). On the live page of the finding the branch's converter gives 1165 words, the dash right, `charset_assumed: windows-1252`.
 
+### A24 — canonicalization v3: the ad-click and analytics parameters
+
+**Decision for the maintainer.** This amendment changes the identity of a URL. It is implemented on the branch and waits for his word.
+
+**What happened.** New captures kept `gad_source`, `gad_campaignid`, `gclsrc`, `li_fat_id`, `ajs_event`, `ajs_prop_*`, `__hstc` and `__hssc` in `canonical_url`. Each is a click or visitor identifier that a vendor appends to a landing URL. Two clicks on one ad carry two values, so one page had two identities and the second capture did not deduplicate. `utm_*`, `fbclid` and `gclid` were removed already (v1).
+
+**The rule.** Version 3 = version 2 plus `TRACKING_KEYS_V3`, removed on every host, as the v1 list is:
+
+| Vendor | Keys | Why they are safe to drop |
+|---|---|---|
+| Google Ads | `gad_source`, `gad_campaignid`, `gclsrc` | the click's source and campaign, beside v1's `gclid`, `gbraid`, `wbraid` |
+| LinkedIn | `li_fat_id` | the first-party click id |
+| Segment | `ajs_aid`, `ajs_uid`, `ajs_event`, `ajs_prop_*`, `ajs_trait_*` | the querystring API: an event and its properties for the page's analytics, never the page |
+| HubSpot | `__hstc`, `__hssc`, `__hsfp` | the visitor cookies of cross-domain linking |
+
+The batch showed eight of these keys. The others are the documented siblings of the same four vendor interfaces: a list with `ajs_event` and without `ajs_uid` would meet the same finding at the next batch. An exact name matches by case, as in v1; a `*` name matches its prefix without regard to case, as `utm_*` does. A key that only resembles a listed one (`gad`, `gadget_source`, `ajs_propx`, `__hs`) is a page key and stays.
+
+**Versions, as §3.1 and the v2 change set them.** v1 and v2 are frozen and callable. A receipt replays under the version it recorded, so a `--capture-id` of an earlier capture binds the same key as before. New captures write `capture.canonical_version: 3`. The lookup compares a folder's URLs under the current rules: a folder captured under v2 with a click parameter in its `url:` is found by a v3 request for the same page, which answers `skipped-duplicate`. `store/identity` compares under v3; two existing revisions that were distinct identities under the version they recorded and are one identity now are a `pre-rule` pair — a warning with the door `mnemon audit --canonical`, never a failure. Nothing in the vault is rewritten: a published `canonical_url` and `resource_sha256` stay as recorded.
+
+**What a reader sees.** Before: `canonical_url: "https://ads.example.com/soshie?gad_source=1&gad_campaignid=23288585195"`, `canonical_version: 2`. After: `canonical_url: "https://ads.example.com/soshie"`, `canonical_version: 3`; the literal `url:` keeps the parameters. The doctor's line reads `canonicalization v3 (capture-fetch.py --canonical-only; a receipt replays under the version it recorded)`. The first `mnemon doctor --data` after the release may show `pre-rule N` for pages that were captured twice from two clicks.
+
+**Not done.** A wildcard for a vendor's whole prefix (`gad_*`, `__hs*`): wider than the evidence. The depth helpers' same-site form (`lib_url.normalize_url`) is not an identity and keeps its own list.
+
+**Tests.** `tests/capture_layer/test_resolve.py` (`test_version_3_drops_the_ad_click_and_analytics_keys`: v3 drops the keys, v1 and v2 keep them, look-alike keys stay, the v1 list holds under every version, the host rules of v2 still apply, a percent-encoded key; the CLI under `--canonical-version 2` and under the default; an unknown version 4 is refused); six cases added to the frozen fixture `tests/fixtures/capture/canonical.json`; `tests/test_capture.sh` p2.1 (an ad landing URL is a v3 identity; a second click is `skipped-duplicate`; a receipt rewritten as a v2 recording replays under v2 and refuses another click id; a legacy folder with the click parameter in `url:` is found); `tests/test_vault_doctor.sh` (two revisions recorded under v2 are a `pre-rule` warning; two recorded under v3 fail). The gateway tests' stub resolver mirrors v3.
+
 ### A25 — a bookmark card names the session that made it
 
 **What happened.** `mnemon add --tier bookmark … --session "<title>"` recorded the session in the receipt and nowhere in the vault. A full capture carries it in `extract.md` (`capture_context.session`, capture contracts A13); a card has no `extract.md`, and `source.md` had no key for it. The receipt is machine-local state. So 246 cards of one batch carried no trace of the session that made them.

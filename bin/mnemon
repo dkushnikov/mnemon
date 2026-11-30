@@ -890,11 +890,12 @@ _doctor_egress() {
   esac
 }
 
-# canonical — the identity rules this engine applies to new url captures: canonicalization v2
-# (v1 + the host-scoped share parameters, 2026-10-28; v1 stays callable for replays), answered by
-# capture-fetch.py --canonical-only (no network) when the capture layer is present.
+# canonical — the identity rules this engine applies to new url captures: canonicalization v3
+# (v1 + the host-scoped share parameters of v2, 2026-10-28, + the ad-click and analytics parameters,
+# 2026-11-30; v1 and v2 stay callable for replays), answered by capture-fetch.py --canonical-only
+# (no network) when the capture layer is present.
 _doctor_canonical() {
-  local cf="$BIN_DIR/capture-fetch.py" out ver expect=2
+  local cf="$BIN_DIR/capture-fetch.py" out ver expect=3
   if [[ ! -f "$cf" ]]; then
     _check warn canonical "canonicalization v$expect expected, but bin/capture-fetch.py is not present in this engine (URL captures unavailable)"
     return 0
@@ -902,7 +903,7 @@ _doctor_canonical() {
   if out="$(python3 "$cf" --canonical-only 'https://example.com/post?utm_source=doctor' 2>/dev/null)" \
      && ver="$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin)["canonical_version"])' 2>/dev/null)"; then
     if [[ "$ver" == "$expect" ]]; then
-      _check ok canonical "canonicalization v$expect (capture-fetch.py --canonical-only; v1 receipts replay under v1)"
+      _check ok canonical "canonicalization v$expect (capture-fetch.py --canonical-only; a receipt replays under the version it recorded)"
     else
       _check warn canonical "capture-fetch.py reports canonicalization v$ver; this engine expects v$expect"
     fi

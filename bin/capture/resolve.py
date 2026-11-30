@@ -1,10 +1,11 @@
-"""capture.resolve — canonical identity (versions 1 and 2) and the per-host resolvers (spec §3.1, D5, D10).
+"""capture.resolve — canonical identity (versions 1, 2 and 3) and the per-host resolvers (spec §3.1, D5, D10).
 
 `canonicalize(url, version=VERSION)` applies the frozen steps of the named version and nothing else;
 `resolve(url)` adds the fetch URL, the kind (page · arxiv · youtube · github), the metadata URL (arXiv: the
 abstract page) and the requested arXiv version. `version` selects a frozen rule set: v1 (2026-10-15) is the
 six steps below; v2 (2026-10-28, GH #12) is v1 plus the host-scoped share parameters of step 6
-(`HOST_SHARE_KEYS`). Every version stays callable: a replay binds under the version its receipt recorded
+(`HOST_SHARE_KEYS`); v3 (2026-11-30, capture layer A24) is v2 plus the ad-click and analytics parameters
+of `TRACKING_KEYS_V3`, removed on every host as the v1 list is. Every version stays callable: a replay binds under the version its receipt recorded
 (`cap_binding_check` → `--canonical-only --canonical-version N`), new captures write the current one, and
 the lookup compares a folder's URLs under the current rules (a folder recorded under v1 with a share-tagged
 URL coincides with a v2 request for the same post).
@@ -20,13 +21,22 @@ import string
 from typing import List, NamedTuple, Optional
 from urllib.parse import unquote, urlsplit
 
-VERSION = 2
-VERSIONS = (1, 2)
+VERSION = 3
+VERSIONS = (1, 2, 3)
 
 TRACKING_KEYS = (
     "utm_*", "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "twclid", "ttclid", "igshid",
     "igsh", "mc_cid", "mc_eid", "_hsenc", "_hsmi", "hsCtaTracking", "mkt_tok", "_ga", "_gl", "ref_src", "ref_url",
     "hide_intro_popup",
+)
+# Version 3 (A24): the click and visitor identifiers that three vendors append to a landing URL. Two clicks
+# on one ad carried two values, so one page had two identities. Each key is the vendor's documented name;
+# none is a page key anywhere the first large batch met it.
+TRACKING_KEYS_V3 = (
+    "gad_source", "gad_campaignid", "gclsrc",                          # Google Ads, beside v1's gclid · gbraid · wbraid
+    "li_fat_id",                                                       # LinkedIn's first-party click id
+    "ajs_aid", "ajs_uid", "ajs_event", "ajs_prop_*", "ajs_trait_*",    # Segment's querystring API
+    "__hstc", "__hssc", "__hsfp",                                      # HubSpot's cross-domain visitor cookies
 )
 # The YouTube rule keeps `v` alone: every other parameter — the navigation context `list`, `index`, `t`,
 # `si`, `feature`, `pp` among them — is dropped, because the video is the resource (§3.1 step 6).
@@ -82,15 +92,20 @@ class Resolution(NamedTuple):
     requested_version: Optional[int]
 
 
-def is_tracking_key(key: str) -> bool:
-    """A decoded query key that version 1 removes."""
-    for pattern in TRACKING_KEYS:
+def _in_keys(key: str, patterns) -> bool:
+    for pattern in patterns:
         if pattern.endswith("*"):
             if key.lower().startswith(pattern[:-1].lower()):
                 return True
         elif key == pattern:
             return True
     return False
+
+
+def is_tracking_key(key: str, version: int = VERSION) -> bool:
+    """A decoded query key that the named version removes on every host: the v1 list under every version,
+    and from version 3 the keys of TRACKING_KEYS_V3."""
+    return _in_keys(key, TRACKING_KEYS) or (version >= 3 and _in_keys(key, TRACKING_KEYS_V3))
 
 
 def _host_share_rule(host: str, path: str = "") -> Optional[str]:
@@ -160,7 +175,7 @@ def _split(url: str):
 
 
 def canonicalize(url: str, version: int = VERSION) -> Canonical:
-    """The canonical form of a URL under a frozen rule set (1 or 2); raises InvalidURL."""
+    """The canonical form of a URL under a frozen rule set (1, 2 or 3); raises InvalidURL."""
     if version not in VERSIONS:
         raise ValueError("unknown canonicalization version: %r (versions: %s)" % (version, ", ".join(map(str, VERSIONS))))
     scheme, host, port, path, query, fragment = _split(url)
@@ -169,7 +184,7 @@ def canonicalize(url: str, version: int = VERSION) -> Canonical:
     if query:
         for part in query.split("&"):
             key = part.split("=", 1)[0]
-            if is_tracking_key(unquote(key)):
+            if is_tracking_key(unquote(key), version):
                 dropped.append(key)
             else:
                 kept.append(part)

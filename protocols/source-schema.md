@@ -13,7 +13,7 @@ The frontmatter is written by the gateway before any model runs; the model never
 | `content_format` | enum | Yes | `text`, `transcript`, `pdf`, `markdown` (a converted document), `reference` |
 | `origin` | enum | Yes | `url`, `youtube`, `audio`, `pdf`, `file`, `text`, `book`, `idea`, `ref:vault` |
 | `url` | string | URL origins | The URL as given |
-| `canonical_url` | string | URL origins | The computed identity of the resource — canonicalization v1: tracking parameters and plain fragments dropped, everything else kept (`capture.canonical_version`) |
+| `canonical_url` | string | URL origins | The computed identity of the resource under the version `capture.canonical_version` names: tracking parameters and plain fragments dropped, everything else kept. v2 adds the share parameters of X and Substack on those hosts; v3 adds the ad-click and analytics parameters (`gad_source`, `li_fat_id`, `ajs_*`, `__hstc`, …) |
 | `title` | string | No | `--title`, else the acquired page / PDF / media title |
 | `author` | string | No | `--author`, else the acquired author |
 | `captured` | date | Yes | ISO date of capture (YYYY-MM-DD) |
@@ -45,7 +45,7 @@ The frontmatter is written by the gateway before any model runs; the model never
 | `completeness` | What the conversion kept, checked against the saved page: `complete`, `partial` (with `missing_lines`, `glued_lines`, `headings_missing`, `repairs`), `blocked` (a paywall teaser), `unknown` (nothing to check against: PDFs, media, plain text). A diagnostic, not a gate |
 | `repairs` | What the engine fixed on the way, as `key=n,…`, or `none`. `charset_assumed=1`: the page named no encoding and was not UTF-8, and the engine read it as windows-1252 (capture layer A23) |
 | `egress` | `external` when a vendor fetcher got the page (only with `external_fetch: auto`) |
-| `canonical_version` | `1` |
+| `canonical_version` | `1`, `2` or `3` — the rule set the identity was computed under; new captures write `3` |
 | `text_sha256`, `text_bytes` | The body's hash and size — the integrity anchor |
 
 ### Origin → defaults

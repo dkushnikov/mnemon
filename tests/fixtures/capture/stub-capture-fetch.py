@@ -7,6 +7,9 @@ STUB_DIR = os.environ.get("STUB_DIR", "")
 TRACKING = {"fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "twclid", "ttclid", "igshid", "igsh",
             "mc_cid", "mc_eid", "_hsenc", "_hsmi", "hsCtaTracking", "mkt_tok", "_ga", "_gl", "ref_src", "ref_url",
             "hide_intro_popup"}
+# version 3 (capture layer A24): the ad-click and analytics keys, mirrored from the real resolver
+TRACKING_V3 = {"gad_source", "gad_campaignid", "gclsrc", "li_fat_id", "ajs_aid", "ajs_uid", "ajs_event", "__hstc", "__hssc", "__hsfp"}
+TRACKING_V3_PREFIXES = ("ajs_prop_", "ajs_trait_")
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 
 
@@ -20,7 +23,7 @@ def bump(name):
     open(p, "w").write(str(n + 1) + "\n")
 
 
-def canonical(url, version=2):
+def canonical(url, version=3):
     u = url.strip()
     parts = urlsplit(u)
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
@@ -32,6 +35,9 @@ def canonical(url, version=2):
     netloc = host if port in (None, 80, 443) else f"{host}:{port}"
     path = parts.path
     query = "&".join(p for p in parts.query.split("&") if p and not (p.split("=", 1)[0] in TRACKING or p.split("=", 1)[0].startswith("utm_")))
+    if version >= 3 and query:
+        query = "&".join(p for p in query.split("&")
+                         if not (p.split("=", 1)[0] in TRACKING_V3 or p.split("=", 1)[0].lower().startswith(TRACKING_V3_PREFIXES)))
     frag = parts.fragment if parts.fragment.startswith(("!", "/")) else ""
     kind, requested = "page", None
     m = re.match(r"^(?:www\.|m\.|music\.)?youtube\.com$", host)
@@ -71,7 +77,7 @@ def canonical(url, version=2):
     return {"canonical_url": cu, "kind": kind, "fetch_url": cu, "requested_version": requested}
 
 
-def canonical_obj(url, version=2):
+def canonical_obj(url, version=3):
     c = canonical(url, version)
     if c is None:
         return {"error_class": "invalid-url", "error": f"not an http(s) URL without userinfo: {url.strip()}"}
@@ -83,7 +89,7 @@ def main():
     argv = sys.argv[1:]
     if "--canonical-only" in argv:
         bump("canon-count")
-        version = 2
+        version = 3
         if "--canonical-version" in argv:
             version = int(argv[argv.index("--canonical-version") + 1])
             del argv[argv.index("--canonical-version"):argv.index("--canonical-version") + 2]

@@ -566,7 +566,7 @@ mk_legacy 2026-09-01_aaaa0001 350 'url: "https://example.com/a"'; mk_extract 202
 mk_legacy 2026-09-02_bbbb0002 350 'url: "https://example.com/b"' 'supersedes: "2026-09-01_aaaa0001"'; mk_extract 2026-09-02_bbbb0002 5
 doc
 assert_eq "$(line_of store/supersedes)" "warn store/supersedes — 1 edges, 0 dangling, 0 cycles; 1 cross-resource edge (2026-09-02_bbbb0002 → 2026-09-01_aaaa0001)" "I4 warn only; no incomplete mark"
-assert_eq "$(line_of store/identity)" "ok store/identity — 1 current revisions, 0 share a resource (resource_sha256 · canonical URL v2); unkeyed 0 (non-url legacy)" "I2: the superseded revision is not current"
+assert_eq "$(line_of store/identity)" "ok store/identity — 1 current revisions, 0 share a resource (resource_sha256 · canonical URL v3); unkeyed 0 (non-url legacy)" "I2: the superseded revision is not current"
 
 echo "--- I2/I4: one managed revision supersedes two legacy duplicates of its resource (a block list, O9) ---"
 fresh_vault o9
@@ -576,7 +576,7 @@ mk_pair 2026-09-03_dup00003 350 7 'url: "https://example.com/dup"' 'canonical_ur
   'supersedes:'$'\n''  - "2026-09-01_dup00001"'$'\n''  - "Sources/2026-09-02_dup00002/extract"'
 doc
 assert_eq "$(line_of store/supersedes)" "ok store/supersedes — 2 edges, 0 dangling, 0 cycles" "I4: one source.md naming two predecessors is two edges of one resource (no cross-resource edge)"
-assert_eq "$(line_of store/identity)" "ok store/identity — 1 current revisions, 0 share a resource (resource_sha256 · canonical URL v2); unkeyed 0 (non-url legacy)" "I2: the pair of legacy duplicates is superseded — only the managed revision is current"
+assert_eq "$(line_of store/identity)" "ok store/identity — 1 current revisions, 0 share a resource (resource_sha256 · canonical URL v3); unkeyed 0 (non-url legacy)" "I2: the pair of legacy duplicates is superseded — only the managed revision is current"
 doc --json
 assert_eq "$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); c=[x for x in d["checks"] if x["name"]=="store/supersedes"][0]; print(c["counts"]["edges"], c["counts"]["fan_out"], c["counts"]["current_incomplete"])')" "2 0 False" "I4 JSON: two edges, no fan-out, current complete"
 doc --brief
@@ -804,6 +804,20 @@ assert_eq "$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.s
 rm -rf "$VAULT/Sources/$XS3" "$VAULT/Sources/$XS4"
 doc
 assert_eq "$(status_of store/identity)" "warn" "I2: with only the pre-rule pair left the check is a warn, not a fail"
+echo "--- I2: the rule moved again (v2 → v3, capture layer A24): two revisions of one ad landing page, recorded under v2, are a pre-rule pair ---"
+VAULT="$TEST_TMPDIR/prerule3"; mkdir -p "$VAULT/Sources" "$VAULT/_meta"
+AD1=2026-11-20_ad000001; AD2=2026-11-21_ad000002; AD3=2026-11-22_ad000003; AD4=2026-11-23_ad000004
+mk_pair "$AD1" 350 5 'url: "https://ads.example.com/l?gad_source=1"' 'canonical_url: "https://ads.example.com/l?gad_source=1"' '  canonical_version: 2'
+mk_pair "$AD2" 350 5 'url: "https://ads.example.com/l?gad_source=2&gad_campaignid=9"' 'canonical_url: "https://ads.example.com/l?gad_source=2&gad_campaignid=9"' '  canonical_version: 2'
+doc
+assert_eq "$(status_of store/identity)" "warn" "I2: two click variants recorded under v2 warn, never fail: they were distinct identities when captured"
+assert_contains "$(line_of store/identity)" "pre-rule 1 (canonicalization moved; mnemon audit --canonical)" "I2: ...counted as a pre-rule pair with the audit door"
+assert_contains "$(line_of store/identity)" "(resource_sha256 · canonical URL v3)" "I2: ...compared under the current rules"
+# the same two variants recorded under v3 would be a dedup bypass: one identity under the rules they were captured under
+mk_pair "$AD3" 350 5 'url: "https://ads.example.com/m?gad_source=1"' 'canonical_url: "https://ads.example.com/m"' '  canonical_version: 3'
+mk_pair "$AD4" 350 5 'url: "https://ads.example.com/m?gad_source=2"' 'canonical_url: "https://ads.example.com/m"' '  canonical_version: 3'
+doc
+assert_eq "$(status_of store/identity)" "fail" "I2: two revisions of one v3 identity are a real duplicate (fail)"
 
 echo "--- I2: a legacy-only duplicate group is a warning (pre-contract); a group with a managed revision fails ---"
 VAULT="$TEST_TMPDIR/legdup"; mkdir -p "$VAULT/Sources" "$VAULT/_meta"
