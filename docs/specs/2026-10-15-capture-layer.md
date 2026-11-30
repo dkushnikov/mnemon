@@ -1199,3 +1199,26 @@ capture_context:
 The gateway writes it after the `import_*` lines, only for `tier: bookmark` and only when the session is not empty. It normalizes the value as `extract.md` does: a control character becomes a space, and 300 characters is the limit. The session is the receipt's (`--session`, else `MNEMON_SESSION`, A13), so a replay writes the session of the first request. The body of the card and its `capture.text_sha256` do not change. A full capture's `source.md` carries no such block. A card made before this rule carries none either, and no tool adds one: `source.md` is immutable.
 
 **Tests.** `tests/test_tier.sh`: a card without a session has no block; `--session` reaches the receipt and the card; `MNEMON_SESSION` is the fallback; a tab, a quote and a 320-character title are normalized; a full capture keeps the session in `extract.md` only.
+
+### A26 — a rendered page that repeats the refusal is the refusal
+
+**Decision for the maintainer.** This amendment makes a capture fail that publishes today. It answers one part of the finding; the rest is a decision about what `completeness` means, set out below and left open.
+
+**What happened.** Eight published revisions of the batch were hollow: the extract itself said that the capture had no text of the page. Four shapes: a site answered 403 with a full page of its own chrome for a hidden draft (9640 words, `complete`); a post whose body was an advertisement block (`complete`); a page wrapper of 79 words (`complete`); a floating button of two words (`unknown`). A forced `--render` re-capture of three of them published three more hollow revisions.
+
+**Two axes, as the program's review set them (2026-10-15).** `acquisition` says what the fetch got. `completeness` says what the conversion kept of the saved page; it is a diagnostic, not a gate. A page of site chrome that converts without a loss is `complete` by that definition, and footnote ¹ of §3.3 says that a thin page is published and its completeness is judged like any other. So three of the four shapes are not conversion faults. The finding reads `complete` as «the capture holds the article». The engine never promised that, and the label invites the reading.
+
+**The rule this amendment adds — on the acquisition axis.** When the direct stage is refused (`forbidden`: status 403 or 407 without a wall marker), the chain renders the page (§3.3 step 2). The renderer reports no status, so a refusal page with enough words was classified `ok` and published. `fetch.repeats_refusal` now compares the rendered page with the refused body. The rendered page is the same refusal when all three hold: the direct answer was `forbidden`; both pages carry the same title, and the title is not empty (compared without case and spacing); the rendered page has no more than 1.2 times the refused body's visible words. Then the chain ends: `blocked`, acquisition `forbidden`, not retryable, `stage: render`, nothing published, and no vendor fetcher is asked. The stage note records both word counts.
+
+**Why these three facts.** A site that refuses a plain client and serves a browser gives the browser another page: another title, or the article's words on top of the block page's. A bot wall has its own row (`bot-wall`), which a browser passes; this rule does not read it. Without a title on both sides there is no evidence, and the page is published as before.
+
+**What the rule costs.** A site that answers 403 and still sends the whole article in that answer — the same title and the same words in the browser — was captured through the renderer until now and fails after this rule. No such site is known to the batch. The door for it is the reader's own browser text: `--file-text … --canonical-url …`.
+
+**What stays as it is, and why.**
+
+- *A forced `--render`.* A7 starts the forced chain at the render stage, so there is no direct answer to compare with. A forced re-capture of a refused page still publishes. Asking the server directly first, for evidence only, would change A7.
+- *An error page served with status 200.* The chain has no status and no refused body to compare with. A list of error titles would be a heuristic in several languages; it is not proposed here.
+- *A body that is not the article* (an advertisement block, a wrapper). Only a reader of the text can say so. The extractor already reads it. The proposed carrier is a field of `extract.md` (a `verdict` in the next extract schema, GH #27), not a key of the immutable `source.md`, which is published before the extractor runs.
+- *A thin page is published.* Its `acquisition: thin` and the doctor's `data/thin` list are the signals. Making `thin` never `complete`, or failing a page under a number of words as `no-text`, would reverse footnote ¹ and A7 (iv). Neither would have changed the three `complete` shapes above: none of them was thin. A vault that wants a higher bar sets `thin_words` in its instance config (default 60).
+
+**Tests.** `tests/capture_layer/test_fetch.py`: a 403 page whose rendered copy has the same title and words fails as `blocked`/`forbidden` with the note, stages nothing and asks no vendor; the same title with far more words publishes; another title publishes; two untitled pages publish; `repeats_refusal` on its three facts, the 1.2 boundary, a bot wall and a forced render.

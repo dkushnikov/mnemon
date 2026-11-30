@@ -32,6 +32,28 @@ EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_ENVIRONMENT, EXIT_TIMEOUT = 0, 1, 2, 3, 1
 RENDER_VIRTUAL_MS = 15000
 RENDER_EXIT_NO_CHROME, RENDER_EXIT_THIN = 10, 11
 ESCALATING = ("js-shell", "bot-wall", "forbidden")
+# A26: a rendered page with more than this multiple of the refused body's visible words is another page
+REFUSAL_WORD_SLACK = 1.2
+
+
+def _title_key(title: Optional[str]) -> str:
+    return " ".join((title or "").split()).casefold()
+
+
+def repeats_refusal(refused: Optional[check.Acq], page: check.Acq) -> bool:
+    """A26 — True when the page a renderer produced is the refusal the direct stage got. Three facts,
+    all required: the direct answer was `forbidden` (status 403 or 407 without a wall marker); both
+    pages carry the same title, and it is not empty; the rendered page holds no more than
+    REFUSAL_WORD_SLACK times the refused body's visible words. A site that refuses a plain client
+    and serves a browser answers the browser with another page: another title, or the article's
+    words on top of the block page's. The renderer reports no status, so the title and the size are
+    the evidence the chain has."""
+    if refused is None or refused.kind != "forbidden":
+        return False
+    key = _title_key(refused.title)
+    if not key or key != _title_key(page.title):
+        return False
+    return page.visible_words <= refused.visible_words * REFUSAL_WORD_SLACK
 TERMINAL_VENDOR = ("rate-limit", "login", "paywall")
 FETCHER_KEYS = {"firecrawl": "FIRECRAWL_API_KEY", "jina": "JINA_API_KEY"}
 AUDIO_EXT = {"audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/x-wav": "wav", "audio/wav": "wav",
@@ -505,6 +527,15 @@ class Chain:
                     return self.fail("environment", "--render requested but no renderer is available", False, "render")
             if r.state == "ok":
                 if r.acq.outcome in ("ok", "thin", "paywall"):
+                    if repeats_refusal(acq, r.acq):
+                        # the server refused the page, and a browser gets the same page: nothing to publish
+                        # (A26). Terminal — a vendor fetcher would relay the same refusal.
+                        self.report["stages"][-1]["note"] = ((self.report["stages"][-1]["note"] or "")
+                                                             + "; the same page as the refusal: the same title, %d visible words against %d"
+                                                             % (r.acq.visible_words, acq.visible_words)).lstrip("; ")
+                        return self.fail("blocked", "forbidden: %s, and the rendered page repeats the refusal (the same title, "
+                                                    "no more text) — the server refuses this page to a browser too"
+                                         % acq.evidence, False, "render", acq)
                     return self.done(r.body, method="render", raw_kind="rendered", acq=r.acq, status=None, final_url=None,
                                      content_type="text/html", charset="utf-8")
                 if r.acq.outcome in ESCALATING:
