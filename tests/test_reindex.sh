@@ -207,6 +207,40 @@ assert_eq "$(row_of "$Q")" "- [[Sources/$Q/extract|Rho]] (article, x, rating 8)"
 assert_contains "$out" "Superseded=7" "both predecessors count (5 + 2)"
 assert_contains "$out" "Dangling-supersedes=2" "a vanished folder inside the list is dangling and marks nothing (1 + 1)"
 
+echo "--- a re-capture marks the old row: a row extended only by derived markers is not a replaced row (A22) ---"
+# the shape of a re-capture: the old revision has its row in index.md already; the new revision names it in
+# supersedes:, and the regeneration appends the marker. The whole old row is still in index.md.
+W1=2026-10-23_wwww0023; W2=2026-10-24_wwww0024; W3=2026-10-25_wwww0025; W4=2026-10-26_wwww0026
+mk_source "$W1" "Omega"; mk_extract "$W1" "Omega" 5
+run_ri "$VAULT"
+assert_eq "$(row_of "$W1")" "- [[Sources/$W1/extract|Omega]] (article, x, rating 5)" "the old revision has its row"
+sum_a22="$(cksum "$REPORT")"
+mk_source "$W2" "Omega again" "supersedes: \"$W1\""; mk_extract "$W2" "Omega again" 6
+run_ri "$VAULT"
+assert_eq "$(row_of "$W1")" "- [[Sources/$W1/extract|Omega]] (article, x, rating 5) ⤳ superseded by [[Sources/$W2/extract|Omega again]]" "the re-capture marks the old row"
+assert_eq "$(report_entries "$W1")" "0" "...and the report records nothing for it: the old row is whole in index.md"
+assert_not_contains "$out" "Preserved=" "...the counters line counts nothing preserved"
+assert_eq "$(cksum "$REPORT")" "$sum_a22" "...the report file is untouched"
+# a second successor that sorts after the first: the row is extended again
+mk_source "$W3" "Omega third" "supersedes: \"$W1\""; mk_extract "$W3" "Omega third" 6
+run_ri "$VAULT"
+assert_eq "$(row_of "$W1")" "- [[Sources/$W1/extract|Omega]] (article, x, rating 5) ⤳ superseded by [[Sources/$W2/extract|Omega again]] ⤳ superseded by [[Sources/$W3/extract|Omega third]]" "a second successor appends its marker"
+assert_eq "$(report_entries "$W1")" "0" "...still nothing to preserve"
+# what is still a replaced row: a marker the files do not derive, a changed marker, a word before the marker
+set_row "$W1" "- [[Sources/$W1/extract|Omega]] (article, x, rating 5) ⤳ superseded by [[Sources/$W4/extract|a hand-written successor]]"
+run_ri "$VAULT"
+assert_eq "$(report_entries "$W1")" "1" "a row with a marker that the files do not derive is preserved (A1 holds)"
+assert_contains "$(cat "$REPORT")" "⤳ superseded by [[Sources/$W4/extract|a hand-written successor]]" "...verbatim"
+mk_extract "$W2" "Omega renamed" 6
+run_ri "$VAULT"
+assert_eq "$(report_entries "$W1")" "2" "a marker whose title changed replaces text of the old row: preserved"
+set_row "$W1" "- [[Sources/$W1/extract|Omega]] (article, x, rating 5) — a hand remark"
+run_ri "$VAULT"
+assert_eq "$(report_entries "$W1")" "3" "a hand remark is preserved, with or without markers after it"
+set_row "$W1" "- [[Sources/$W1/extract|Omega]] (article, x, rating 5) ⤳ superseded by [[Sources/$W3/extract|Omega third]]"
+run_ri "$VAULT"
+assert_eq "$(report_entries "$W1")" "4" "a marker inserted before an existing one is not an extension: preserved"
+
 echo "--- the dispatcher passes --no-hand-edit-report through (under the vault lock) ---"
 CFG="$TEST_TMPDIR/instance.yaml"
 printf 'instance: ri\nvault_path: %s\nreader_context_path: %s/reader-context.md\nsearch_provider: grep\ndefault_model: sonnet\n' "$VAULT" "$VAULT" > "$CFG"
@@ -214,7 +248,7 @@ printf 'reader\n' > "$VAULT/reader-context.md"
 set_row "$D" "- [[Sources/$D/extract|Delta]] (article, x, rating 9) — hand edit five"
 rc=0; out="$("$MNEMON" --config "$CFG" reindex --no-hand-edit-report 2>"$TEST_TMPDIR/err")" || rc=$?; err="$(cat "$TEST_TMPDIR/err")"
 assert_eq "$rc" "0" "mnemon reindex --no-hand-edit-report exits 0"
-assert_contains "$out" "reindex: vault — Sources=17" "...and rebuilt the index"
+assert_contains "$out" "reindex: vault — Sources=20" "...and rebuilt the index"
 assert_eq "$(grep -c -- "— hand edit five" "$REPORT")" "0" "...without preserving (the flag reached the script)"
 rc=0; out="$("$MNEMON" --config "$CFG" reindex 2>"$TEST_TMPDIR/err")" || rc=$?
 assert_eq "$rc" "0" "mnemon reindex exits 0"
